@@ -395,10 +395,11 @@ try {
   const p = VM && VM.read();
   // Her 3D body is held back until the upgraded body passes review side by side with her reference art.
   // Until then her presence in the chat is Ian's photoreal portrait (no video). ?body=3d previews the 3D body.
-  const use3D = qs.get("body") === "3d" || CFG.BODY_LIVE === true;
+  // One link (Ian t391u): her 3D body is the default. ?body=2d (or no WebGL2) shows Ian's portrait instead.
+  const use3D = qs.get("body") !== "2d" && (CFG.BODY_LIVE === true || qs.get("body") === "3d");
   if (!use3D) { showPortrait(); }
   else try { await arriveHouse(); }
-  catch (e) { console.warn("[ara] body/house:", e && e.message); $("loadtxt").textContent = "Her 3D body needs WebGL2, which this browser doesn't have. You can still talk with her."; }
+  catch (e) { console.warn("[ara] 3D body unavailable, showing her portrait:", e && e.message); showPortrait(); }
   if (!seen) {
     store.set(K.seen, Date.now());
     setTimeout(() => { push({ who: "ara", text: FIRST_LINE, t: Date.now() }); sfx.chime(); }, 900);

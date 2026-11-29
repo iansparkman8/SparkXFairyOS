@@ -1,6 +1,6 @@
 // Ara service worker: the app shell is cached at install so she opens offline;
 // her body (glTF) and films are cached the first time they load (on demand).
-const VERSION = "ara-v13-2026-11-29-hist12";
+const VERSION = "ara-v14-2026-11-29-onelink";
 const SHELL = [
   "./", "./index.html", "./ara.css", "./ara.js", "./body.js", "./stage.js", "./sfx.js", "./config.js", "./ara-materials.js",
   "./lib/ears.js", "./lib/ears.css", "./lib/visitor-memory.js", "./manifest.webmanifest",
