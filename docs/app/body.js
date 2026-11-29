@@ -21,7 +21,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
         if (m.name === "M_wing" || m.name === "M_sheer") { m.depthWrite = false; m.side = THREE.DoubleSide; }
         if (m.name === "M_gown" && "envMapIntensity" in m) m.envMapIntensity = 1.2;
       }
-      if (o.morphTargetDictionary && "viseme_AA" in o.morphTargetDictionary) face = o;
+      if (o.morphTargetDictionary && ("viseme_AA" in o.morphTargetDictionary || "viseme_aa" in o.morphTargetDictionary)) face = o;
     }
     if (o.isBone) { if (o.name === "head") head = o; else if (o.name === "neck") neck = o; else if (o.name === "chest") chest = o; else if (o.name === "jaw") jaw = o; }
   });
@@ -65,8 +65,19 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   addEventListener("pointermove", (e) => { ptr.x = (e.clientX / innerWidth - 0.5) * 2; ptr.y = (e.clientY / innerHeight - 0.45) * 2; }, { passive: true });
   const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), hp = new THREE.Vector3();
   const MI = face ? face.morphTargetDictionary : {}, inf = face ? face.morphTargetInfluences : [];
-  const vis = ["viseme_AA", "viseme_EE", "viseme_OO", "viseme_MBP", "viseme_FF", "viseme_L"].filter((k) => k in MI);
-  let level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
+  // Name-tolerant visemes: the voice estimator speaks 6 legacy shapes (+ silence). Map each onto whatever this GLB has:
+  // the legacy names (viseme_AA/EE/OO/MBP/FF/L) or the 15 Oculus names (viseme_sil, PP, FF, TH, DD, kk, CH, SS, nn, RR, aa, E, I, O, U).
+  // Each entry: [morph name, share of the estimator weight]. A GLB with viseme_AA uses the legacy name; otherwise the Oculus names that exist.
+  const VMAP = { viseme_AA: [["viseme_AA", 1], ["viseme_aa", 1]], viseme_EE: [["viseme_EE", 1], ["viseme_E", 1], ["viseme_I", 0.45]],
+    viseme_OO: [["viseme_OO", 1], ["viseme_O", 1], ["viseme_U", 0.5]], viseme_MBP: [["viseme_MBP", 1], ["viseme_PP", 1]],
+    viseme_FF: [["viseme_FF", 1], ["viseme_FF", 1], ["viseme_SS", 0.55], ["viseme_TH", 0.25]], viseme_L: [["viseme_L", 1], ["viseme_nn", 1], ["viseme_DD", 0.5]] };
+  const route = {}; // estimator key -> [[morph index, share]]
+  for (const k in VMAP) { const legacy = "viseme_AA" in MI && VMAP[k][0][0] in MI; route[k] = (legacy ? [VMAP[k][0]] : VMAP[k].slice(1).filter(([n]) => n in MI)).map(([n, f]) => [MI[n], f]); }
+  const visIdx = [...new Set(Object.values(route).flat().map(([i]) => i))];
+  const silIdx = "viseme_sil" in MI ? MI.viseme_sil : -1;
+  const vis = Object.keys(route).filter((k) => route[k].length); // shapes the fallback cycler can use
+  const want = new Float32Array(inf.length || 0);
+  let ext = null, extT = -1, level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
 
   const clock = new THREE.Clock();
   function update() {
@@ -88,8 +99,17 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     // lips from voice level
     level += (levelT - level) * 0.35;
     if (face) {
-      vclock += dt; if (vclock > 0.1) { vclock = 0; vi = (vi + 1 + ((Math.random() * 2) | 0)) % vis.length; }
-      vis.forEach((k, i) => { const want = i === vi ? Math.min(0.9, level * 1.3) : 0; inf[MI[k]] += (want - inf[MI[k]]) * 0.45; });
+      want.fill(0);
+      if (ext && t - extT < 0.25) {
+        // Rapid R&D lip-sync: viseme weights estimated from the live voice spectrum (see ara.js meter()).
+        const open = Math.min(1, level * 1.6);
+        for (const k of vis) for (const [i, f] of route[k]) want[i] = Math.max(want[i], Math.min(0.95, (ext[k] || 0) * f * open));
+      } else {
+        vclock += dt; if (vclock > 0.1) { vclock = 0; vi = (vi + 1 + ((Math.random() * 2) | 0)) % Math.max(1, vis.length); }
+        if (vis.length) for (const [i, f] of route[vis[vi]]) want[i] = Math.min(0.9, level * 1.3) * f;
+      }
+      for (const i of visIdx) inf[i] += (want[i] - inf[i]) * 0.5;
+      if (silIdx >= 0) inf[silIdx] += (Math.max(0, 1 - level * 4) * 0.6 - inf[silIdx]) * 0.3;
       if ("viseme_rest" in MI) inf[MI.viseme_rest] = 0;
       smile += (smileT - smile) * 0.08; if ("smile" in MI) inf[MI.smile] = smile;
     }
@@ -105,6 +125,8 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     play, stopLoop, update,
     setCamera(c) { camera = c; },
     setLevel(v) { levelT = Math.max(0, Math.min(1, v || 0)); },
+    setVisemes(w) { ext = w; extT = t; if (window.__araLipProbe) window.__araLipProbe(w, inf.slice ? Array.from(inf) : null); },
+    visemeKeys: vis, visemeMorphs: Object.fromEntries(Object.entries(route).map(([k, a]) => [k, a.map(([i]) => Object.keys(MI).find((n) => MI[n] === i))])),
     setSmile(v) { smileT = Math.max(0, Math.min(1, v)); },
     lightPulse() { glowT = 1; },
     setListening(v) { listening = !!v; }

@@ -77,7 +77,7 @@ new MutationObserver(() => {
 }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class", "data-state"], childList: true });
 
 // ---------- voice out ----------
-const voiceState = { speaking: false, src: null, raf: 0, utter: null, audio: null };
+const voiceState = { gen: 0, speaking: false, src: null, raf: 0, utter: null, audio: null };
 window.__araVoice = { get speaking() { return voiceState.speaking; }, stop: stopVoice };
 function setSpeaking(v) {
   voiceState.speaking = v; document.body.classList.toggle("speaking", !!v);
@@ -85,32 +85,60 @@ function setSpeaking(v) {
   if (ara3d) { if (v) ara3d.play("speak", { loop: true }); else { ara3d.stopLoop("speak"); ara3d.setLevel(0); } }
 }
 function stopVoice() {
+  voiceState.gen++;
   try { voiceState.src && voiceState.src.stop(); } catch (e) {}
   try { voiceState.audio && voiceState.audio.pause(); } catch (e) {}
   try { speechSynthesis.cancel(); } catch (e) {}
-  cancelAnimationFrame(voiceState.raf); voiceState.src = voiceState.audio = null;
+  clearTimeout(voiceState.raf); voiceState.src = voiceState.audio = null;
   if (voiceState.speaking) setSpeaking(false);
 }
-function meter(analyser) {
-  const buf = new Uint8Array(analyser.fftSize);
+function meter(analyser, sampleRate) {
+  // Rapid R&D lip-sync: loudness drives how open the mouth is; the spectrum picks the mouth shape.
+  // Features (30 Hz): spectral centroid of the voiced band 200-3000 Hz (low = O/U, mid = A, upper-mid = L/N, high = E/I),
+  // fricative share 4-8 kHz (F/S/TH) and sudden loudness drops (lips closing on M/B/P). Silence = no shape.
+  const buf = new Uint8Array(analyser.fftSize), fq = new Uint8Array(analyser.frequencyBinCount);
+  const hz = (sampleRate || 48000) / analyser.fftSize, bin = (f) => Math.min(fq.length - 1, Math.round(f / hz));
+  const g = (x, m, sd) => Math.exp(-((x - m) * (x - m)) / (2 * sd * sd));
+  let prev = 0, mbp = 0, cs = 0;
   const loop = () => {
-    analyser.getByteTimeDomainData(buf); let s = 0;
+    analyser.getByteTimeDomainData(buf); analyser.getByteFrequencyData(fq); let s = 0;
     for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; s += v * v; }
-    const rms = Math.sqrt(s / buf.length); if (ara3d) ara3d.setLevel(Math.min(1, rms * 5));
-    voiceState.raf = requestAnimationFrame(loop);
+    const rms = Math.sqrt(s / buf.length), lvl = Math.min(1, rms * 5);
+    if (ara3d) {
+      ara3d.setLevel(lvl);
+      if (ara3d.setVisemes) {
+        let e = 0, ew = 0, hi = 0;
+        for (let i = bin(200); i <= bin(3000); i++) { const p = fq[i] * fq[i]; e += p; ew += p * i * hz; }
+        for (let i = bin(4000); i <= bin(8000); i++) hi += fq[i] * fq[i];
+        const c = e ? ew / e : 0, fric = hi / (e + hi + 1); cs += (c - cs) * 0.6;
+        if (prev - lvl > 0.12 && lvl < 0.25) mbp = 1; else mbp *= 0.55; // sudden drop into quiet = lips closing
+        let w;
+        if (lvl < 0.035) w = { viseme_AA: 0, viseme_EE: 0, viseme_OO: 0, viseme_FF: 0, viseme_L: 0, viseme_MBP: 0, sil: 1 };
+        else {
+          w = { viseme_OO: g(cs, 1170, 50), viseme_AA: g(cs, 1255, 45), viseme_L: g(cs, 1325, 40) * 0.85, viseme_EE: g(cs, 1410, 55), // centres fitted to Ara Voice (byte dB spectrum, measured p10 1186 / p50 1312 / p90 1394 Hz)
+            viseme_FF: Math.max(0, fric - 0.18) * 3, viseme_MBP: mbp, sil: 0 };
+          const m = Math.max(w.viseme_OO, w.viseme_AA, w.viseme_L, w.viseme_EE, w.viseme_FF, w.viseme_MBP) || 1;
+          for (const k in w) if (k !== "sil") w[k] = Math.pow(w[k] / m, 2); // sharpen to one dominant shape, keep blends
+        }
+        if (window.__araLipFeat) window.__araLipFeat({ lvl, c: Math.round(cs), fric: +fric.toFixed(3) });
+        ara3d.setVisemes(w);
+      }
+      prev = lvl;
+    }
+    voiceState.raf = setTimeout(loop, 33); // ~30 Hz analysis, independent of render frame rate (slow GPUs)
   };
-  loop();
+  clearTimeout(voiceState.raf); loop();
 }
-async function playBuffer(arrayBuf) {
+async function playBuffer(arrayBuf, keepSpeaking) {
   const ctx = sfx.audioCtx(); if (!ctx) throw new Error("no audio");
   const ab = await ctx.decodeAudioData(arrayBuf);
   const src = ctx.createBufferSource(); src.buffer = ab;
   const an = ctx.createAnalyser(); an.fftSize = 1024;
   const g = ctx.createGain(); g.gain.value = 1.6;
   src.connect(an); an.connect(g); g.connect(ctx.destination);
-  voiceState.src = src; setSpeaking(true); meter(an);
+  voiceState.src = src; if (!voiceState.speaking) setSpeaking(true); meter(an, ctx.sampleRate);
   await new Promise((res) => { src.onended = res; src.start(); });
-  cancelAnimationFrame(voiceState.raf); voiceState.src = null; setSpeaking(false);
+  clearTimeout(voiceState.raf); voiceState.src = null; if (!keepSpeaking) setSpeaking(false);
 }
 async function playFirstLine() {
   try { stopVoice(); const r = await fetch("voice/first_line.m4a"); await playBuffer(await r.arrayBuffer()); } catch (e) { console.warn("[ara] first line audio", e && e.message); }
@@ -146,11 +174,27 @@ async function speak(text) {
   if (S.engine === "ara") {
     const base = (S.voiceUrl || CFG.VOICE_URL || "").replace(/\/$/, "");
     try {
-      const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 25000);
-      const r = await fetch(base + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: clean }), signal: ac.signal, credentials: "omit" });
-      clearTimeout(tm);
-      if (!r.ok) throw new Error("voice " + r.status);
-      return await playBuffer(await r.arrayBuffer());
+      // Rapid R&D: speak sentence by sentence and fetch the next one while the current one plays,
+      // so her first words start after one short synthesis instead of the whole reply.
+      const gen = voiceState.gen, parts = [];
+      for (const p of clean.match(/[^.!?…]+[.!?…]*["')\]]*\s*/g) || [clean]) { const q = p.trim(); if (!q) continue; if (parts.length && (parts[parts.length - 1].length < 24 || q.length < 12)) parts[parts.length - 1] += " " + q; else parts.push(q); }
+      const get = async (txt) => {
+        const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 25000);
+        try { const r = await fetch(base + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt }), signal: ac.signal, credentials: "omit" });
+          if (!r.ok) throw new Error("voice " + r.status); return await r.arrayBuffer(); } finally { clearTimeout(tm); }
+      };
+      // Ara Voice has ~5 s fixed cost per request whatever the length, so: first sentence alone (fast first words),
+      // the rest as ONE request, and both requested at the same moment so the second is ready when the first ends.
+      if (parts.length > 2) parts.splice(1, parts.length - 1, parts.slice(1).join(" "));
+      const reqs = parts.map((p) => { const q = get(p); q.catch(() => {}); return q; });
+      let played = 0;
+      try {
+        for (let i = 0; i < parts.length; i++) {
+          const ab = await reqs[i]; if (voiceState.gen !== gen) return;
+          await playBuffer(ab, i + 1 < parts.length); played++; if (voiceState.gen !== gen) return;
+        }
+        return;
+      } catch (e) { if (played) { if (voiceState.speaking) setSpeaking(false); return; } throw e; }
     } catch (e) { console.warn("[ara] her voice is resting, using this device's voice:", e && e.message); }
   }
   return browserSpeak(clean);

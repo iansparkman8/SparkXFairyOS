@@ -123,3 +123,14 @@ body[data-mode="portrait"] #portrait{opacity:1}
 body.speaking #portrait{filter:drop-shadow(0 0 24px rgba(159,216,255,.35)) brightness(1.04)}
 body.listening #portrait{filter:brightness(1.03)}
 @media (min-aspect-ratio:4/3){#portrait{object-fit:contain;background:radial-gradient(70% 90% at 50% 40%,#151a2c,#05060c)}}
+
+/* Rapid R&D Integration/QA 2026-11-29: tap targets >= 44px (WCAG 2.5.5 / Apple HIG) and the phone chip row no longer clips "Speak" */
+.pill,.seg button{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.pill.icon{width:44px;height:44px}
+#gestures{justify-content:flex-start;top:calc(64px + var(--safe-t));scroll-padding-inline:14px}
+#gestures>:first-child{margin-left:auto}#gestures>:last-child{margin-right:auto}
+#gestures button{min-height:44px;padding:6px 14px}
+.fine a{display:inline-block;padding:14px 8px;margin:-14px -8px}
+@media (max-width:520px){.tools{gap:4px}.pill,.seg button{padding:7px 10px}}
+/* 3D stage owns the deep-space backdrop now (stage.js); keep the veil light so the glow is not crushed */
+body[data-mode="3d"] #veil{background:linear-gradient(to bottom,rgba(2,2,8,.45),transparent 14%,transparent 62%,rgba(2,2,8,.7) 90%)!important}
