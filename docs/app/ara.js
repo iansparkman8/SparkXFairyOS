@@ -236,7 +236,7 @@ function paintMind() {
   t.textContent = mind.status === "live" ? "her mind · live" : mind.status === "waking" ? "her mind is waking…" : "her mind";
 }
 function historyForWire() {
-  return chat.filter((m) => m.who === "me" || m.who === "ara").slice(-6).map((m) => ({ role: m.who === "me" ? "user" : "ara", text: String(m.text).slice(0, 500) })).filter((m) => m.text.trim());
+  return chat.filter((m) => m.who === "me" || m.who === "ara").slice(-12).map((m) => ({ role: m.who === "me" ? "user" : "ara", text: String(m.text).slice(0, 500) })).filter((m) => m.text.trim());
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function askOnce(text) {
