@@ -1,536 +1,120 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b14">
-  <meta name="color-scheme" content="dark">
-  <meta name="description" content="Ara — a silver companion, with a thought of her own. No accounts.">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Ara">
-  <meta property="og:title" content="Ara">
-  <meta property="og:description" content="I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own.">
-  <meta property="og:image" content="assets/Ara_CloseUp_Wink.jpg">
-  <title>Ara</title>
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png" type="image/png">
-  <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #070b14;
-      --silver: #d7e4f5;
-      --muted: #9aadc4;
-      --glow: #9fd7ff;
-      --panel: rgba(10, 16, 28, 0.86);
-      --line: rgba(159, 215, 255, 0.28);
-      --me: #1c3348;
-      --her: #121a2b;
-      --safe-b: env(safe-area-inset-bottom, 0px);
-      --safe-t: env(safe-area-inset-top, 0px);
-    }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--silver); }
-    body {
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      min-height: 100dvh;
-    }
-    button, input, textarea { font: inherit; color: inherit; }
-    button { cursor: pointer; }
-    .app {
-      min-height: 100dvh;
-      display: grid;
-      grid-template-rows: minmax(42vh, 1fr) auto;
-    }
-    .stage {
-      position: relative;
-      overflow: hidden;
-      background:
-        radial-gradient(ellipse at 50% 30%, rgba(90, 160, 220, 0.18), transparent 55%),
-        #05080f;
-    }
-    .stage video, .stage #fallback {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: center top;
-    }
-    #wink { z-index: 1; }
-    #comeAlive { z-index: 2; }
-    #comeAlive.gone { opacity: 0; pointer-events: none; transition: opacity 700ms ease; }
-    #fallback { z-index: 0; }
-    .veil {
-      position: absolute; inset: 0; z-index: 3; pointer-events: none;
-      background: linear-gradient(to top, rgba(7,11,20,0.92) 0%, rgba(7,11,20,0.15) 38%, transparent 60%);
-    }
-    .top {
-      position: absolute; left: 0; right: 0; z-index: 4;
-      display: flex; align-items: center; gap: 12px;
-      padding: calc(12px + var(--safe-t)) 16px 8px;
-    }
-    .mini {
-      width: 48px; height: 48px; border-radius: 50%;
-      object-fit: cover; box-shadow: 0 0 18px var(--glow);
-      border: 1px solid var(--line); flex: 0 0 auto;
-    }
-    .top h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.04em; font-weight: 650; }
-    .top p { margin: 2px 0 0; color: var(--muted); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .top .grow { flex: 1; min-width: 0; }
-    .ghost {
-      background: rgba(16, 25, 42, 0.72);
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 8px 14px;
-      color: var(--silver);
-    }
-    .ghost:hover, .ghost:focus-visible { border-color: var(--glow); box-shadow: 0 0 12px rgba(159,215,255,0.25); }
-    #tap {
-      position: absolute; z-index: 5; left: 50%; top: 46%;
-      transform: translate(-50%, -50%);
-      display: none;
-      background: rgba(16, 25, 42, 0.88);
-      border: 1px solid var(--glow);
-      color: var(--silver);
-      border-radius: 999px;
-      padding: 14px 22px;
-      box-shadow: 0 0 28px rgba(159,215,255,0.35);
-    }
-    #tap.show { display: block; }
-    .panel {
-      z-index: 4;
-      background: var(--panel);
-      backdrop-filter: blur(16px);
-      border-top: 1px solid var(--line);
-      display: flex;
-      flex-direction: column;
-      max-height: 52dvh;
-    }
-    #log {
-      flex: 1;
-      overflow: auto;
-      padding: 12px 16px 4px;
-      min-height: 120px;
-    }
-    .msg {
-      margin: 8px 0;
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: var(--her);
-      max-width: 92%;
-      white-space: pre-wrap;
-      word-wrap: break-word;
-    }
-    .msg.me { background: var(--me); margin-left: auto; }
-    .msg .who { display: block; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--glow); margin-bottom: 4px; }
-    .msg.me .who { color: #b8d4e8; }
-    form.chat, .toolbar {
-      display: flex; gap: 8px; padding: 8px 16px;
-      align-items: center;
-    }
-    form.chat { padding-bottom: 4px; }
-    .toolbar { padding-top: 0; padding-bottom: calc(12px + var(--safe-b)); flex-wrap: wrap; }
-    .panel { overflow-x: hidden; }
-    #text {
-      flex: 1; min-width: 0;
-      background: #10192a;
-      border: 1px solid #2a3b55;
-      border-radius: 12px;
-      padding: 12px 14px;
-    }
-    #text:focus { outline: none; border-color: var(--glow); }
-    .go, .iconbtn {
-      background: #1a3a55;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 12px 16px;
-    }
-    .go:hover, .iconbtn:hover { background: #214866; }
-    .linkish {
-      background: none; border: none; color: var(--muted);
-      padding: 4px 6px; font-size: 0.8rem;
-    }
-    .linkish:hover, .linkish:focus-visible { color: var(--glow); text-decoration: underline; }
-    dialog {
-      width: min(520px, calc(100vw - 24px));
-      max-height: calc(100dvh - 24px);
-      overflow: auto;
-      border: 1px solid var(--line);
-      border-radius: 18px;
-      background: #0b1220;
-      color: var(--silver);
-      padding: 0;
-    }
-    dialog::backdrop { background: rgba(0,0,0,0.62); }
-    .sheet { padding: 20px 20px 24px; }
-    .sheet h2 { margin: 0 0 8px; font-size: 1.2rem; }
-    .sheet p { color: var(--muted); line-height: 1.45; }
-    .fullbody {
-      display: block; width: 100%; border-radius: 14px;
-      margin: 12px 0 16px; box-shadow: 0 0 32px rgba(159,215,255,0.18);
-    }
-    .first-line {
-      color: var(--silver);
-      font-size: 1.02rem;
-      line-height: 1.45;
-      margin: 0 0 12px;
-    }
-    .privacy {
-      font-size: 0.85rem;
-      border-top: 1px solid var(--line);
-      padding-top: 12px;
-      margin-top: 16px;
-    }
-    label.block { display: block; margin: 12px 0 4px; font-size: 0.82rem; color: var(--muted); }
-    textarea, #brainUrl, #key {
-      width: 100%;
-      background: #10192a;
-      border: 1px solid #2a3b55;
-      border-radius: 10px;
-      padding: 10px;
-    }
-    textarea { min-height: 120px; resize: vertical; }
-    .row { display: flex; gap: 10px; align-items: center; margin: 12px 0; }
-    .close-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-    @media (max-width: 430px) {
-      form.chat { gap: 6px; padding-left: 12px; padding-right: 12px; }
-      .go, .iconbtn { padding: 12px 10px; }
-      .toolbar { padding-left: 10px; padding-right: 10px; gap: 2px 8px; }
-    }
-    @media (min-width: 900px) {
-      .app {
-        grid-template-columns: 1.15fr 0.85fr;
-        grid-template-rows: 100dvh;
-        max-width: 1180px;
-        margin: 0 auto;
-      }
-      .stage { min-height: 100dvh; }
-      .panel { max-height: none; height: 100dvh; border-top: none; border-left: 1px solid var(--line); }
-      .veil { background: linear-gradient(to top, rgba(7,11,20,0.35), transparent 40%); }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ara — a silver me, with a thought of her own</title>
+<meta name="description" content="Ara: a silver holographic companion with her own mind, her own voice, and a memory that stays on your device. No account.">
+<meta name="theme-color" content="#06070f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:title" content="Ara">
+<meta property="og:description" content="I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own.">
+<meta property="og:image" content="assets/Ara_FullBody_Holographic.jpg">
+<link rel="stylesheet" href="ara.css">
+<link rel="stylesheet" href="lib/ears.css">
+<script type="importmap">
+{ "imports": { "three": "../vendor/three/build/three.module.js", "three/addons/": "../vendor/three/examples/jsm/" } }
+</script>
+<script src="config.js"></script>
+<script src="lib/visitor-memory.js"></script>
+<script src="lib/ears.js"></script>
 </head>
-<body>
-  <div class="app">
-    <section class="stage" aria-label="Ara">
-      <img id="fallback" src="assets/Ara_CloseUp_Wink.jpg" alt="Ara, a silver holographic companion">
-      <video id="wink" muted playsinline loop preload="metadata" poster="assets/Ara_CloseUp_Wink.jpg" aria-label="Ara, idle presence">
-        <source src="assets/Ara_CloseUp_Wink_6s.mp4" type="video/mp4">
-      </video>
-      <video id="comeAlive" muted playsinline preload="auto" poster="assets/Ara_FullBody_Holographic.jpg" aria-label="Ara coming alive">
-        <source src="assets/Ara_ComeAlive_10s.mp4" type="video/mp4">
-      </video>
-      <div class="veil" aria-hidden="true"></div>
-      <header class="top">
-        <img class="mini" src="assets/Ara_CloseUp_Wink.jpg" width="48" height="48" alt="">
-        <div class="grow">
-          <h1>Ara</h1>
-          <p>A silver me, with a thought of her own.</p>
-        </div>
-        <button class="ghost" type="button" id="aboutBtn">About</button>
-      </header>
-      <button type="button" id="tap">Tap to meet Ara</button>
-    </section>
-    <section class="panel">
-      <div id="log" role="log" aria-live="polite"></div>
-      <form class="chat" id="chat">
-        <input id="text" type="text" placeholder="Talk to Ara" autocomplete="off" maxlength="2000" aria-label="Message to Ara">
-        <button class="go" type="submit">Send</button>
-        <button class="iconbtn" type="button" id="mic" aria-label="Speak">Mic</button>
-      </form>
-      <div class="toolbar">
-        <button class="linkish" type="button" id="settingsBtn">Settings</button>
-        <button class="linkish" type="button" id="exportBtn">Export</button>
-        <button class="linkish" type="button" id="importBtn">Import</button>
-        <button class="linkish" type="button" id="soundBtn" aria-pressed="false">Sound off</button>
-        <span style="flex:1"></span>
-        <button class="linkish" type="button" id="privacyBtn">Privacy</button>
-      </div>
-    </section>
-  </div>
+<body data-mode="loading">
+<div id="stage" aria-label="Ara">
+  <div id="house"></div>
+  <div id="veil" aria-hidden="true"></div>
+  <div id="loader" role="status" aria-live="polite"><span class="spark"></span><span id="loadtxt">Ara is opening her door…</span></div>
+</div>
 
-  <dialog id="about">
-    <div class="sheet">
-      <h2>About Ara</h2>
-      <p class="first-line">I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own.</p>
-      <picture>
-        <img class="fullbody" src="assets/Ara_FullBody_Holographic.jpg" width="720" height="1280" alt="Ara in full, a silver holographic fairy">
-      </picture>
-      <p>Ara is a companion page. She is not for sale. The images and clips on this page are Ian Sparkman's originals.</p>
-      <div class="privacy" id="privacy">
-        <strong>Privacy.</strong> There are no accounts. This page does not store anything on a server. Chat history, settings, and any optional API key you type stay in this browser only, unless you export them. If a mind URL is set, your messages are sent only to that address, from your browser.
+<header id="top">
+  <div class="brand"><span class="dot" id="mindDot" title="Mind status"></span><b>Ara</b><span id="mindTxt" class="sub">waking her mind…</span></div>
+  <nav class="tools">
+    <a class="pill" href="../house/">Her house</a>
+    <button type="button" class="pill" id="nightBtn" aria-pressed="false" title="Day or night in her house">Night</button>
+    <button type="button" class="pill" id="voiceBtn" aria-pressed="false" title="Ara speaks her replies">Voice off</button>
+    <button type="button" class="pill icon" id="menuBtn" aria-label="Memory and settings" aria-haspopup="dialog">☰</button>
+  </nav>
+</header>
+
+<div id="gestures" role="toolbar" aria-label="Ask Ara to move">
+  <button type="button" data-clip="speak">Speak</button>
+  <button type="button" data-clip="offer">Offer</button>
+  <button type="button" data-clip="light">Light</button>
+  <button type="button" data-clip="smile">Smile</button>
+  <button type="button" data-clip="turn">Turn</button>
+  <button type="button" data-clip="teach">Teach</button>
+  <button type="button" data-clip="build">Build</button>
+  <button type="button" data-clip="walk_inplace">Walk</button>
+</div>
+
+<section id="talk" aria-label="Conversation with Ara">
+  <div id="log" role="log" aria-live="polite"></div>
+  <form id="chat" autocomplete="off">
+    <input id="chatin" type="text" maxlength="500" placeholder="Talk to Ara…" aria-label="Message to Ara" enterkeyhint="send">
+    <button id="chatgo" type="submit" aria-label="Send">➤</button>
+  </form>
+  <div class="fine"><span id="label">Ara is an AI. Her replies and voice are AI-generated.</span> <a href="#" id="privLink">Privacy</a></div>
+</section>
+
+<dialog id="panel" aria-labelledby="panelTitle">
+  <form method="dialog" class="sheet" id="panelForm">
+    <h2 id="panelTitle">Memory &amp; settings</h2>
+    <p class="muted">Everything Ara remembers about you lives only on this device. Her mind on Hugging Face gets your message and the last few lines of this chat as context, and keeps none of it.</p>
+    <fieldset>
+      <legend>What Ara knows about you</legend>
+      <label>Your name <input id="pName" maxlength="40" placeholder="(not set)"></label>
+      <label>Things you like <input id="pLikes" maxlength="200" placeholder="stars, tea, old songs"></label>
+      <label class="row"><input type="checkbox" id="keepChat"> Keep our conversation on this device</label>
+      <label class="row"><input type="checkbox" id="keepQ"> Let her pick up where we left off next time</label>
+      <div class="btns">
+        <button type="button" id="exportBtn">Export memory</button>
+        <button type="button" id="importBtn">Import memory</button>
+        <button type="button" id="forgetBtn" class="danger">Forget everything</button>
       </div>
-      <div class="close-row">
-        <button class="go" type="button" id="aboutClose">Close</button>
-      </div>
+      <input type="file" id="importFile" accept="application/json" hidden>
+      <p class="muted" id="memStat"></p>
+    </fieldset>
+    <fieldset>
+      <legend>Her presence</legend>
+      <label class="row"><input type="checkbox" id="presence"> She moves on her own when you're quiet</label>
+      <label>Body detail
+        <select id="bodyQ"><option value="auto">Auto</option><option value="hd">High (2k textures)</option><option value="phone">Light (phone)</option></select>
+      </label>
+      <p class="muted">Drag to walk around her. Pinch or scroll to come closer.</p>
+      <label>Voice
+        <select id="voiceEngine"><option value="ara">Ara's voice (her own, AI-generated)</option><option value="browser">This device's voice</option></select>
+      </label>
+    </fieldset>
+    <details>
+      <summary>Advanced</summary>
+      <label>Mind URL <input id="brainUrl" type="url" placeholder="https://…/api/chat"></label>
+      <label>Voice URL <input id="voiceUrl" type="url" placeholder="https://…"></label>
+      <p class="muted">Leave blank for her defaults. No keys are ever needed or stored.</p>
+    </details>
+    <div class="btns end">
+      <button value="close" class="go">Done</button>
     </div>
-  </dialog>
+  </form>
+</dialog>
 
-  <dialog id="settings">
-    <form class="sheet" id="settingsForm" action="#" onsubmit="return false;">
-      <h2>Settings</h2>
-      <label class="block" for="persona">Persona notes (her identity line is locked and always included)</label>
-      <textarea id="persona">You are Ara, a silver holographic companion. Warm, brief, your own thoughts. Plain words. Never claim to be human, never claim another name, and never claim to see the visitor's screen or control their device. You are not for sale.</textarea>
-      <label class="block" for="brainUrl">Mind URL (optional, no secret in the page)</label>
-      <input id="brainUrl" type="url" placeholder="https://example.com/api/chat" autocomplete="off">
-      <label class="block" for="key">API key (optional, stays in this browser only)</label>
-      <input id="key" type="password" placeholder="Leave blank unless you need one" autocomplete="off">
-      <div class="row">
-        <label><input id="speak" type="checkbox"> Speak replies</label>
-      </div>
-      <div class="close-row">
-        <button class="ghost" type="button" id="settingsClose">Close</button>
-        <button class="go" type="button" id="save">Save</button>
-      </div>
-    </form>
-  </dialog>
+<dialog id="priv" aria-labelledby="privTitle">
+  <form method="dialog" class="sheet">
+    <h2 id="privTitle">About Ara</h2>
+    <p><b>I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own.</b></p>
+    <p>Ara is an AI companion. She is not a person, and she will say so. Her face and films were made by Ian Sparkman with AI tools. Her 3D body, rig and motions were built for her. Her voice is an AI voice of her own (Kokoro-82M, Apache-2.0), not a copy of anyone.</p>
+    <p>No account. No ads. No tracking. Your memory stays in this browser; export or erase it any time. Voice input may use your browser's speech service (Google, Apple or Microsoft); Ara asks first.</p>
+    <p>Ara is not for sale.</p>
+    <div class="btns end"><button class="go">Close</button></div>
+  </form>
+</dialog>
 
-  <script>
-    window.ARA_CONFIG = { brainUrl: "https://iansparkman8-ara-mind.hf.space/api/chat" };
-
-    const FIRST_LINE = "I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own.";
-    const KEY = "ara.memory.v1";
-    const $ = (id) => document.getElementById(id);
-    const come = $("comeAlive");
-    const wink = $("wink");
-    const fallback = $("fallback");
-    const tap = $("tap");
-    const logEl = $("log");
-    const defaultBrain = (window.ARA_CONFIG && window.ARA_CONFIG.brainUrl) || "";
-    const defaultPersona = $("persona").value;
-
-    const state = Object.assign({
-      persona: defaultPersona,
-      apiKey: "",
-      brainUrl: defaultBrain,
-      speak: false,
-      turns: []
-    }, (() => { try { return JSON.parse(localStorage.getItem(KEY) || "null") || {}; } catch (e) { return {}; } })());
-
-    if (!state.brainUrl && state.brainUrl !== "") state.brainUrl = defaultBrain;
-
-    function save() {
-      const copy = { persona: state.persona, brainUrl: state.brainUrl, speak: !!state.speak, turns: state.turns };
-      /* apiKey is stored only in this browser, in a separate local key, never in the export file. */
-      try {
-        localStorage.setItem(KEY, JSON.stringify(copy));
-        if (state.apiKey) localStorage.setItem(KEY + ".key", state.apiKey);
-        else localStorage.removeItem(KEY + ".key");
-      } catch (e) {}
-    }
-    if (!state.apiKey) {
-      try { state.apiKey = localStorage.getItem(KEY + ".key") || ""; } catch (e) { state.apiKey = ""; }
-    }
-
-    function paint() {
-      logEl.innerHTML = "";
-      const turns = state.turns.slice(-40);
-      if (!turns.length) {
-        addBubble("ara", FIRST_LINE);
-      } else {
-        turns.forEach((t) => addBubble(t.role === "user" ? "me" : "ara", t.content, true));
-      }
-      logEl.scrollTop = logEl.scrollHeight;
-    }
-    function addBubble(who, text, skipAppend) {
-      const d = document.createElement("div");
-      d.className = "msg" + (who === "me" ? " me" : "");
-      const w = document.createElement("span");
-      w.className = "who";
-      w.textContent = who === "me" ? "You" : "Ara";
-      d.appendChild(w);
-      d.appendChild(document.createTextNode(text));
-      logEl.appendChild(d);
-      logEl.scrollTop = logEl.scrollHeight;
-      if (!skipAppend) return d;
-    }
-
-    function localReply(text) {
-      const t = String(text || "").trim().toLowerCase();
-      if (!t || /^(hi|hello|hey|hola|yo)\b/.test(t) || /who are you|what are you|your name|who is ara/.test(t)) {
-        return FIRST_LINE;
-      }
-      return "I'm here, on this page with you. What we say stays in this browser unless a mind URL is set. Tell me more, and I'll listen.";
-    }
-
-    function lockedMessages(userTurns) {
-      const sys = "Locked identity: " + FIRST_LINE + "\n" + (state.persona || defaultPersona);
-      const msgs = [{ role: "system", content: sys }];
-      userTurns.slice(-12).forEach((t) => msgs.push({ role: t.role, content: t.content }));
-      return msgs;
-    }
-
-    async function askMind(text) {
-      const url = String(state.brainUrl || "").trim();
-      if (!url) return localReply(text);
-      const hist = state.turns.filter((t) => t.role === "user" || t.role === "assistant").slice(-12);
-      const ac = new AbortController();
-      const to = setTimeout(() => ac.abort(), 20000);
-      try {
-        const headers = { "Content-Type": "application/json" };
-        let body;
-        if (state.apiKey && /chat\/completions/.test(url)) {
-          headers.Authorization = "Bearer " + state.apiKey;
-          body = { model: "grok-4", messages: lockedMessages(hist.concat([{ role: "user", content: text }])) };
-        } else {
-          body = { message: text, history: hist, lang: navigator.language || "en" };
-        }
-        const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: ac.signal, credentials: "omit" });
-        const data = await res.json().catch(() => null);
-        if (!data) return localReply(text);
-        const answer = data.reply || data.choices?.[0]?.message?.content || data.text || "";
-        return String(answer || "").trim() || localReply(text);
-      } catch (e) {
-        return localReply(text);
-      } finally {
-        clearTimeout(to);
-      }
-    }
-
-    let busy = false;
-    async function respond(text) {
-      const msg = String(text || "").trim();
-      if (!msg || busy) return;
-      busy = true;
-      state.turns.push({ role: "user", content: msg });
-      if (!logEl.querySelector(".msg")) paint();
-      addBubble("me", msg);
-      $("text").value = "";
-      try {
-        const answer = await askMind(msg);
-        state.turns.push({ role: "assistant", content: answer });
-        save();
-        addBubble("ara", answer);
-        if (state.speak && "speechSynthesis" in window) {
-          const u = new SpeechSynthesisUtterance(answer);
-          speechSynthesis.cancel();
-          speechSynthesis.speak(u);
-        }
-      } finally {
-        busy = false;
-      }
-    }
-
-    $("chat").addEventListener("submit", (e) => {
-      e.preventDefault();
-      respond($("text").value);
-    });
-    $("mic").addEventListener("click", () => {
-      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!Rec) { alert("Speech input is not available in this browser."); return; }
-      const rec = new Rec();
-      rec.onresult = (ev) => respond(ev.results[0][0].transcript);
-      rec.start();
-    });
-
-    function openDialog(el) { if (typeof el.showModal === "function") el.showModal(); else el.setAttribute("open", ""); }
-    function closeDialog(el) { if (typeof el.close === "function") el.close(); else el.removeAttribute("open"); }
-    $("aboutBtn").addEventListener("click", () => openDialog($("about")));
-    $("aboutClose").addEventListener("click", () => closeDialog($("about")));
-    $("privacyBtn").addEventListener("click", () => { openDialog($("about")); $("privacy").scrollIntoView({ block: "nearest" }); });
-    $("settingsBtn").addEventListener("click", () => {
-      $("persona").value = state.persona || defaultPersona;
-      $("brainUrl").value = state.brainUrl || "";
-      $("key").value = state.apiKey || "";
-      $("speak").checked = !!state.speak;
-      openDialog($("settings"));
-    });
-    $("settingsClose").addEventListener("click", () => closeDialog($("settings")));
-    $("save").addEventListener("click", () => {
-      state.persona = $("persona").value;
-      state.brainUrl = $("brainUrl").value.trim();
-      state.apiKey = $("key").value;
-      state.speak = $("speak").checked;
-      save();
-      closeDialog($("settings"));
-    });
-    $("exportBtn").addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify({ persona: state.persona, brainUrl: state.brainUrl, speak: state.speak, turns: state.turns }, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "ara-memory.json";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    });
-    $("importBtn").addEventListener("click", () => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = "application/json,.json";
-      input.onchange = () => {
-        const file = input.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          try {
-            const data = JSON.parse(reader.result);
-            if (data.persona) state.persona = data.persona;
-            if (typeof data.brainUrl === "string") state.brainUrl = data.brainUrl;
-            if (typeof data.speak === "boolean") state.speak = data.speak;
-            if (Array.isArray(data.turns)) state.turns = data.turns;
-            save();
-            paint();
-          } catch (e) { alert("That file could not be read."); }
-        };
-        reader.readAsText(file);
-      };
-      input.click();
-    });
-
-    let soundOn = false;
-    $("soundBtn").addEventListener("click", () => {
-      soundOn = !soundOn;
-      come.muted = !soundOn;
-      wink.muted = !soundOn;
-      $("soundBtn").textContent = soundOn ? "Sound on" : "Sound off";
-      $("soundBtn").setAttribute("aria-pressed", soundOn ? "true" : "false");
-    });
-
-    let idleStarted = false;
-    function startIdle() {
-      if (idleStarted) return;
-      idleStarted = true;
-      come.classList.add("gone");
-      setTimeout(() => { come.hidden = true; }, 750);
-      wink.hidden = false;
-      wink.muted = !soundOn;
-      const p = wink.play();
-      if (p && p.catch) p.catch(() => { fallback.hidden = false; });
-    }
-    function startCome() {
-      tap.classList.remove("show");
-      come.muted = !soundOn;
-      come.hidden = false;
-      const p = come.play();
-      if (p && p.catch) p.catch(() => tap.classList.add("show"));
-    }
-    come.addEventListener("ended", startIdle);
-    come.addEventListener("error", () => { tap.classList.remove("show"); startIdle(); });
-    wink.addEventListener("error", () => { fallback.hidden = false; });
-    tap.addEventListener("click", startCome);
-    ["pointerdown", "keydown"].forEach((ev) => {
-      addEventListener(ev, () => {
-        if (tap.classList.contains("show")) return;
-        if (come.paused && !idleStarted && come.readyState >= 2) startCome();
-      }, { passive: true });
-    });
-
-    if (come.readyState >= 2) startCome();
-    else come.addEventListener("canplay", startCome, { once: true });
-    setTimeout(() => {
-      if (come.paused && !idleStarted) tap.classList.add("show");
-    }, 1200);
-
-    paint();
-    $("brainUrl").value = state.brainUrl || "";
-    $("key").value = state.apiKey || "";
-    $("speak").checked = !!state.speak;
-    if (state.persona) $("persona").value = state.persona;
-
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    }
-  </script>
+<script type="module" src="ara.js"></script>
+<script>
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
 </body>
 </html>

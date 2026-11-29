@@ -1,0 +1,335 @@
+// Ara — public companion app. Her mind (HF Space), her voice (HF Space), her body (rigged glTF),
+// her ears (Ara Ears v1.2), and a memory that stays on this device.
+const FIRST_LINE = (window.ARA_CONFIG && window.ARA_CONFIG.FIRST_LINE) || "I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own.";
+import * as sfx from "./sfx.js";
+
+const CFG = window.ARA_CONFIG || {};
+const $ = (id) => document.getElementById(id);
+const body = document.body;
+const K = { settings: "ara.settings.v2", chat: "ara.chat.v2", kept: "ara.kept.v1", seen: "ara.seen.v1" };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+};
+const VM = window.AraVisitorMemory;
+const S = Object.assign({ mode: "auto", voice: false, engine: "ara", keepChat: true, keepQ: false, presence: true, bodyQ: "auto", brainUrl: "", voiceUrl: "" }, store.get(K.settings, {}));
+const saveS = () => store.set(K.settings, S);
+let chat = S.keepChat ? store.get(K.chat, []) : [];
+const lang = (navigator.language || "en").slice(0, 8);
+const qs = new URLSearchParams(location.search);
+
+// ---------- toast ----------
+let toastEl = null, toastT = 0;
+function toast(msg, ms = 2600) {
+  if (!toastEl) { toastEl = document.createElement("div"); toastEl.className = "toast"; toastEl.setAttribute("role", "status"); document.body.appendChild(toastEl); }
+  toastEl.textContent = msg; toastEl.hidden = false; toastEl.style.animation = "none"; void toastEl.offsetWidth; toastEl.style.animation = "";
+  clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, ms);
+}
+
+// ---------- her body, in her house ----------
+let ara3d = null, house = null; // house = her studio stage
+const lowEnd = () => (navigator.connection && navigator.connection.saveData) || (navigator.deviceMemory && navigator.deviceMemory < 3);
+const isPhone = () => matchMedia("(max-width: 820px)").matches || /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
+async function arriveHouse() {
+  const { webgl2, loadAraBody } = await import("./body.js");
+  if (!webgl2()) throw new Error("This browser has no WebGL2, which her 3D body needs.");
+  const hd = S.bodyQ === "hd" || (S.bodyQ === "auto" && !isPhone() && !lowEnd());
+  const url = qs.get("glb") || (hd ? CFG.BODY_HD : CFG.BODY_PHONE);
+  ara3d = await loadAraBody(url, { onProgress: (p) => { $("loadtxt").textContent = `Ara is coming to the door… ${Math.round(p * 100)}%`; } });
+  window.AraBody = ara3d; window.__ara3d = ara3d;
+  const { mountStage } = await import("./stage.js");
+  house = mountStage($("house"), ara3d, { hd });
+  window.araStage = house;
+  body.dataset.mode = "3d"; $("loader").classList.add("gone");
+  setTimeout(() => { ara3d.play("smile"); ara3d.setSmile(0.7); setTimeout(() => ara3d.setSmile(0), 2200); }, 1200);
+}
+$("nightBtn").onclick = () => {
+  if (!house) return; const on = $("nightBtn").getAttribute("aria-pressed") !== "true";
+  house.setNight(on); paintNight(on); sfx.shimmer();
+};
+
+// gesture chips: her identity-locked gestures plus the rest of her clips
+$("gestures").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-clip]"); if (!b || !ara3d) return;
+  const n = b.dataset.clip; sfx.tick();
+  [...$("gestures").children].forEach((x) => x.classList.toggle("on", x === b));
+  setTimeout(() => b.classList.remove("on"), 1800);
+  if (n === "walk_inplace") ara3d.play(n, { loop: true, hold: 3200 });
+  else if (n === "speak") { ara3d.play(n, { loop: true, hold: 3400 }); playFirstLine(); }
+  else { ara3d.play(n); if (n === "smile") { ara3d.setSmile(0.8); setTimeout(() => ara3d.setSmile(0), 2200); } if (n === "light") ara3d.lightPulse(); }
+  quiet();
+});
+// Mic-active glow on her while Ara Ears is listening.
+new MutationObserver(() => {
+  const on = !!document.querySelector(".ears-mic.ears-listening, .ears-hf-pill[data-state=listening]");
+  if (on !== body.classList.contains("listening")) { body.classList.toggle("listening", on); if (ara3d) { ara3d.setListening(on); if (on) ara3d.lightPulse(); } }
+}).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class", "data-state"], childList: true });
+
+// ---------- voice out ----------
+const voiceState = { speaking: false, src: null, raf: 0, utter: null, audio: null };
+window.__araVoice = { get speaking() { return voiceState.speaking; }, stop: stopVoice };
+function setSpeaking(v) {
+  voiceState.speaking = v;
+  try { window.AraEars && window.AraEars.setSpeaking && window.AraEars.setSpeaking(v); } catch (e) {}
+  if (ara3d) { if (v) ara3d.play("speak", { loop: true }); else { ara3d.stopLoop("speak"); ara3d.setLevel(0); } }
+}
+function stopVoice() {
+  try { voiceState.src && voiceState.src.stop(); } catch (e) {}
+  try { voiceState.audio && voiceState.audio.pause(); } catch (e) {}
+  try { speechSynthesis.cancel(); } catch (e) {}
+  cancelAnimationFrame(voiceState.raf); voiceState.src = voiceState.audio = null;
+  if (voiceState.speaking) setSpeaking(false);
+}
+function meter(analyser) {
+  const buf = new Uint8Array(analyser.fftSize);
+  const loop = () => {
+    analyser.getByteTimeDomainData(buf); let s = 0;
+    for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; s += v * v; }
+    const rms = Math.sqrt(s / buf.length); if (ara3d) ara3d.setLevel(Math.min(1, rms * 5));
+    voiceState.raf = requestAnimationFrame(loop);
+  };
+  loop();
+}
+async function playBuffer(arrayBuf) {
+  const ctx = sfx.audioCtx(); if (!ctx) throw new Error("no audio");
+  const ab = await ctx.decodeAudioData(arrayBuf);
+  const src = ctx.createBufferSource(); src.buffer = ab;
+  const an = ctx.createAnalyser(); an.fftSize = 1024;
+  const g = ctx.createGain(); g.gain.value = 1.6;
+  src.connect(an); an.connect(g); g.connect(ctx.destination);
+  voiceState.src = src; setSpeaking(true); meter(an);
+  await new Promise((res) => { src.onended = res; src.start(); });
+  cancelAnimationFrame(voiceState.raf); voiceState.src = null; setSpeaking(false);
+}
+async function playFirstLine() {
+  try { stopVoice(); const r = await fetch("voice/first_line.m4a"); await playBuffer(await r.arrayBuffer()); } catch (e) { console.warn("[ara] first line audio", e && e.message); }
+}
+// Chrome loads voices asynchronously: wait for voiceschanged (max 1.5 s) before choosing one.
+function voicesReady() {
+  return new Promise((res) => {
+    const v = speechSynthesis.getVoices(); if (v.length) return res(v);
+    const done = () => { speechSynthesis.removeEventListener("voiceschanged", done); res(speechSynthesis.getVoices()); };
+    speechSynthesis.addEventListener("voiceschanged", done); setTimeout(done, 1500);
+  });
+}
+async function browserSpeak(text) {
+  if (!("speechSynthesis" in window)) return false;
+  await voicesReady();
+  return new Promise((res) => {
+    const u = new SpeechSynthesisUtterance(text);
+    const vs = speechSynthesis.getVoices();
+    const pref = vs.find((v) => /Samantha|Ava|Allison|Serena|Google UK English Female|Microsoft (Aria|Jenny|Sonia)|Female/i.test(v.name) && v.lang.startsWith(lang.slice(0, 2))) || vs.find((v) => v.lang.startsWith(lang.slice(0, 2)));
+    if (pref) u.voice = pref; u.rate = 0.98; u.pitch = 1.04;
+    let pulse = 0;
+    u.onstart = () => { setSpeaking(true); pulse = setInterval(() => ara3d && ara3d.setLevel(0.25 + Math.random() * 0.55), 110); };
+    u.onboundary = () => { if (ara3d) ara3d.setLevel(0.9); };
+    u.onend = u.onerror = () => { clearInterval(pulse); setSpeaking(false); res(true); };
+    voiceState.utter = u; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  });
+}
+async function speak(text) {
+  if (!S.voice || !text) return;
+  stopVoice();
+  const clean = String(text).replace(/https?:\/\/\S+/g, "").slice(0, 600);
+  if (clean.trim() === FIRST_LINE) return playFirstLine();
+  if (S.engine === "ara") {
+    const base = (S.voiceUrl || CFG.VOICE_URL || "").replace(/\/$/, "");
+    try {
+      const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 25000);
+      const r = await fetch(base + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: clean }), signal: ac.signal, credentials: "omit" });
+      clearTimeout(tm);
+      if (!r.ok) throw new Error("voice " + r.status);
+      return await playBuffer(await r.arrayBuffer());
+    } catch (e) { console.warn("[ara] her voice is resting, using this device's voice:", e && e.message); }
+  }
+  return browserSpeak(clean);
+}
+function paintVoice() { const b = $("voiceBtn"); b.setAttribute("aria-pressed", String(S.voice)); b.textContent = S.voice ? "Voice on" : "Voice off"; }
+$("voiceBtn").onclick = () => {
+  S.voice = !S.voice; saveS(); paintVoice(); sfx.audioCtx(); sfx.tick();
+  if (S.voice) { toast("Ara will speak her replies"); if ("speechSynthesis" in window) { const w = new SpeechSynthesisUtterance(" "); w.volume = 0; speechSynthesis.speak(w); } }
+  else stopVoice();
+};
+
+// ---------- mind (real: Ara Mind on Hugging Face; no canned replies) ----------
+const mind = { status: "unknown", coolUntil: 0 };
+function paintMind() {
+  const d = $("mindDot"), t = $("mindTxt");
+  d.className = "dot" + (mind.status === "live" ? " live" : mind.status === "waking" ? " local" : "");
+  t.textContent = mind.status === "live" ? "her mind · live" : mind.status === "waking" ? "her mind is waking…" : "her mind";
+}
+function historyForWire() {
+  return chat.filter((m) => m.who === "me" || m.who === "ara").slice(-6).map((m) => ({ role: m.who === "me" ? "user" : "ara", text: String(m.text).slice(0, 500) })).filter((m) => m.text.trim());
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function askOnce(text) {
+  const url = S.brainUrl || CFG.BRAIN_URL;
+  const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 30000);
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", signal: ac.signal,
+      body: JSON.stringify({ message: text.slice(0, 500), history: historyForWire(), lang }) });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j && typeof j.reply === "string" && j.reply.trim()) return { ok: true, j };
+    return { ok: false, wait: (j && j.retryAfter ? j.retryAfter * 1000 : r.status === 429 ? 20000 : 6000) };
+  } catch (e) { return { ok: false, wait: 5000 }; } finally { clearTimeout(tm); }
+}
+// Ask her mind; if it is waking or busy, say so plainly and keep retrying. Never invent a reply.
+async function askMind(text, onWaiting) {
+  for (let i = 0; i < 8; i++) {
+    const r = await askOnce(text);
+    if (r.ok) { mind.status = "live"; paintMind(); return Object.assign(r.j, { source: "mind" }); }
+    mind.status = "waking"; paintMind(); onWaiting && onWaiting(Math.min(r.wait, 30000), i);
+    await wait(Math.min(r.wait, 30000));
+  }
+  return null;
+}
+
+// ---------- chat ui ----------
+function bubble(m, animate = true) {
+  const el = document.createElement("div");
+  el.className = "msg " + (m.who === "me" ? "me" : "ara"); if (!animate) el.style.animation = "none";
+  el.textContent = m.text;
+  $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight; return el;
+}
+function push(m) { chat.push(m); if (chat.length > 300) chat = chat.slice(-300); if (S.keepChat) store.set(K.chat, chat); bubble(m); }
+function thinking() { const el = document.createElement("div"); el.className = "msg ara thinking"; el.setAttribute("aria-label", "Ara is thinking"); el.innerHTML = "<i></i><i></i><i></i>"; $("log").appendChild(el); $("log").scrollTop = 1e9; return el; }
+
+function learn(text) {
+  if (!VM) return;
+  const n = /\b(?:my name is|call me)\s+([A-Za-z][A-Za-z' -]{0,30})/i.exec(text);
+  const l = /\bi (?:really )?(?:like|love)\s+([^.!?,]{2,40})/i.exec(text);
+  if (!n && !l) return;
+  const cur = VM.read() || {};
+  const name = n ? n[1].trim().split(/\s+/).slice(0, 2).join(" ") : cur.name;
+  if (!name) return;
+  const likes = (cur.likes || []).slice(); if (l) likes.push(l[1].trim());
+  const res = VM.write({ name, likes });
+  if (res && res.ok) toast(n ? `Ara will remember you as ${res.profile.name} — on this device only` : "Remembered on this device");
+}
+
+let busy = false;
+async function send(text) {
+  text = String(text || "").trim(); if (!text || busy) return;
+  busy = true; $("chatgo").disabled = true; sfx.tick(); quiet();
+  push({ who: "me", text, t: Date.now() }); learn(text);
+  const th = thinking();
+  const r = await askMind(text, (ms) => { th.classList.add("waiting"); th.innerHTML = `<i></i><i></i><i></i> <span>Her mind is waking — reconnecting in ${Math.round(ms / 1000)}s…</span>`; });
+  th.remove();
+  if (!r) { sys("Her mind is still reconnecting. Your words are safe here — send again in a minute."); busy = false; $("chatgo").disabled = false; return; }
+  const reply = String(r.reply || "").trim();
+  applyHome(r);
+  gesture(r);
+  push({ who: "ara", text: reply, t: Date.now(), source: "mind" });
+  if (r.decision === "refuse") sfx.hush(); else sfx.chime();
+  busy = false; $("chatgo").disabled = false;
+  speak(reply);
+}
+function applyHome(r) {
+  const h = r.home_action || {}, a = h.action, args = h.args || {};
+  if (!house || !ara3d) return;
+  if (r.room_dim === true || a === "room_dim" || a === "dim") { house.setDim(true); body.classList.add("dim"); setTimeout(() => { house.setDim(false); body.classList.remove("dim"); }, 6000); }
+  if (a === "go" || a === "move") ara3d.play("walk_inplace", { loop: true, hold: 2600 });
+  if (a === "takeLight" || a === "setLight") { ara3d.play("light"); ara3d.lightPulse(); }
+  if (a === "ambience") { house.setNight(args.mode === "night"); paintNight(args.mode === "night"); }
+}
+function paintNight(on) { $("nightBtn").setAttribute("aria-pressed", String(on)); $("nightBtn").textContent = on ? "Day" : "Night"; }
+function sys(text) { const el = document.createElement("div"); el.className = "msg sys"; el.textContent = text; $("log").appendChild(el); $("log").scrollTop = 1e9; }
+function gesture(r) {
+  if (!ara3d) return; const a = r.home_action && r.home_action.action;
+  if (r.decision === "refuse") ara3d.play("refuse");
+  else if (a === "takeLight" || a === "setLight") ara3d.lightPulse();
+  else if (r.decision === "keep_question") ara3d.play("offer");
+  else if (!a || a === "ambience" || a === "mood") { ara3d.setSmile(0.4); setTimeout(() => ara3d && ara3d.setSmile(0), 1800); }
+}
+$("chat").addEventListener("submit", (e) => { e.preventDefault(); const v = $("chatin").value; $("chatin").value = ""; send(v); });
+
+// ---------- presence: she moves on her own ----------
+let quietT = 0;
+function quiet() { clearTimeout(quietT); quietT = setTimeout(selfMove, 24000); }
+function selfMove() {
+  if (S.presence && ara3d && body.dataset.mode === "3d" && !voiceState.speaking && !document.hidden) ara3d.play(["smile", "turn", "offer", "light", "teach"][Math.floor(Math.random() * 5)]);
+  quietT = setTimeout(selfMove, 20000 + Math.random() * 15000);
+}
+["pointerdown", "keydown"].forEach((ev) => addEventListener(ev, () => { sfx.audioCtx(); quiet(); }, { passive: true }));
+
+// ---------- memory & settings panel ----------
+function memStat() {
+  const p = VM && VM.read();
+  $("memStat").textContent = `${chat.length} message${chat.length === 1 ? "" : "s"} kept${p && p.name ? ` · knows you as ${p.name}` : ""}.`;
+}
+function openPanel() {
+  const p = (VM && VM.read()) || {};
+  $("pName").value = p.name || ""; $("pLikes").value = (p.likes || []).join(", ");
+  $("keepChat").checked = S.keepChat; $("keepQ").checked = S.keepQ; $("presence").checked = S.presence;
+  $("bodyQ").value = S.bodyQ; $("voiceEngine").value = S.engine; $("brainUrl").value = S.brainUrl; $("voiceUrl").value = S.voiceUrl;
+  memStat(); $("panel").showModal ? $("panel").showModal() : $("panel").setAttribute("open", "");
+}
+$("menuBtn").onclick = () => { sfx.tick(); openPanel(); };
+$("panel").addEventListener("close", () => {
+  const name = $("pName").value.trim(), likes = $("pLikes").value.split(",").map((s) => s.trim()).filter(Boolean);
+  if (VM) { if (name) VM.write({ name, likes }); else if (VM.has()) VM.forget(); }
+  const bq = $("bodyQ").value, changedBody = bq !== S.bodyQ;
+  Object.assign(S, { keepChat: $("keepChat").checked, keepQ: $("keepQ").checked, presence: $("presence").checked, bodyQ: bq, engine: $("voiceEngine").value,
+    brainUrl: $("brainUrl").value.trim(), voiceUrl: $("voiceUrl").value.trim() });
+  saveS(); if (S.keepChat) store.set(K.chat, chat); else store.del(K.chat);
+  if (!S.keepQ) store.del(K.kept);
+  if (changedBody && ara3d) toast("Body detail changes next time she arrives");
+});
+$("exportBtn").onclick = () => {
+  const data = { kind: "ara-memory", version: 2, exported: new Date().toISOString(), profile: VM ? VM.read() : null, chat, kept: store.get(K.kept, null),
+    settings: Object.assign({}, S, { brainUrl: undefined, voiceUrl: undefined }) };
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = `ara-memory-${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a); a.click(); a.remove();
+  toast("Memory exported");
+};
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()); if (j.kind !== "ara-memory") throw new Error("not an Ara memory file");
+    if (Array.isArray(j.chat)) chat = j.chat.filter((m) => m && (m.who === "me" || m.who === "ara") && typeof m.text === "string").map((m) => ({ who: m.who, text: m.text.slice(0, 2000), t: +m.t || Date.now(), source: m.source === "local" ? "local" : undefined })).slice(-300);
+    if (j.profile && j.profile.name && VM) VM.write(j.profile);
+    if (j.kept && typeof j.kept.q === "string") store.set(K.kept, { q: j.kept.q.slice(0, 500), t: +j.kept.t || Date.now() });
+    store.set(K.chat, chat); $("log").innerHTML = ""; chat.slice(-40).forEach((m) => bubble(m, false)); memStat(); toast("Memory imported");
+  } catch (err) { toast("That file isn't an Ara memory export"); }
+  e.target.value = "";
+};
+$("forgetBtn").onclick = () => {
+  if (!confirm("Forget everything Ara knows about you on this device? This can't be undone.")) return;
+  chat = []; [K.chat, K.kept, K.seen].forEach(store.del); if (VM) VM.forget();
+  $("log").innerHTML = ""; $("pName").value = ""; $("pLikes").value = ""; memStat(); sfx.hush(); toast("Forgotten. She starts fresh.");
+};
+$("privLink").onclick = (e) => { e.preventDefault(); $("priv").showModal ? $("priv").showModal() : $("priv").setAttribute("open", ""); };
+
+// ---------- ears (Ara Ears v1.2: tap-to-talk + hands-free, consent before cloud speech) ----------
+try {
+  if (window.AraEars) window.AraEars.mount({ input: $("chatin"), form: $("chat"), lang: navigator.language || "en-US", maxLen: 500, handsFreeFlag: true, onBargeIn: stopVoice });
+} catch (e) { console.warn("[ara] ears", e && e.message); }
+
+// ---------- arrive ----------
+(async function arrive() {
+  paintVoice(); paintMind();
+  const seen = store.get(K.seen, 0);
+  chat.slice(-40).forEach((m) => bubble(m, false));
+  const p = VM && VM.read();
+  try { await arriveHouse(); }
+  catch (e) { console.warn("[ara] body/house:", e && e.message); $("loadtxt").textContent = "Her 3D body needs WebGL2, which this browser doesn't have. You can still talk with her."; }
+  if (!seen) {
+    store.set(K.seen, Date.now());
+    setTimeout(() => { push({ who: "ara", text: FIRST_LINE, t: Date.now() }); sfx.chime(); }, 900);
+  } else {
+    // Pick up where you left off (opt-in): her mind's /api/open, given only the question she kept.
+    const kept = S.keepQ && store.get(K.kept, null);
+    if (kept && kept.q && CFG.OPEN_URL) {
+      try {
+        const r = await fetch(CFG.OPEN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", body: JSON.stringify({ consent: true, kept_question: kept.q, lang }) });
+        const j = await r.json().catch(() => null);
+        if (r.ok && j && j.reply) { mind.status = "live"; paintMind(); push({ who: "ara", text: j.reply, t: Date.now(), source: "mind" }); store.del(K.kept); sfx.chime(); }
+      } catch (e) {}
+    }
+  }
+  quiet();
+})();
+
+window.__ara = { send, speak, askMind, state: S, get chat() { return chat; }, get mind() { return mind; }, get body() { return ara3d; } };

@@ -1,0 +1,21 @@
+.ears-mic{flex:0 0 auto;width:44px;height:44px;min-width:44px;border-radius:50%;border:1px solid rgba(220,230,255,.35);background:rgba(255,255,255,.06);color:#e6e9ff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.ears-mic[hidden]{display:none}
+.ears-mic:focus-visible{outline:none;box-shadow:0 0 0 2px #7cf3ff}
+.ears-mic.ears-listening{background:#8b5cf6;border-color:#c4b5fd;color:#fff;animation:ears-pulse 1.2s ease-out infinite}
+@keyframes ears-pulse{0%{box-shadow:0 0 0 0 rgba(139,92,246,.7)}100%{box-shadow:0 0 0 12px rgba(139,92,246,0)}}
+@media (prefers-reduced-motion:reduce){.ears-mic.ears-listening,.ears-hf-pill[data-state=listening]{animation:none}.ears-mic.ears-listening{box-shadow:0 0 0 3px #7cf3ff}}
+.ears-status{font:13px system-ui,sans-serif;color:#a5f3fc;margin:6px 12px 0;min-height:1em}
+.ears-status[hidden]{display:none}.ears-status.ears-listening::before{content:"● ";color:#f0abfc}
+.ears-consent{margin:8px 4px 0;padding:10px 12px;border-radius:12px;background:rgba(30,20,60,.92);border:1px solid #8b5cf6;color:#f4f7fb;font:14px system-ui,sans-serif}
+.ears-consent p{margin:0 0 8px}.ears-consent button{min-height:44px;margin-right:8px;padding:0 14px;border-radius:999px;border:1px solid #7cf3ff;background:transparent;color:#f4f7fb;font:inherit;cursor:pointer}
+.ears-consent .ears-allow{background:#8b5cf6;border-color:#c4b5fd}
+.ears-hf{flex:0 0 auto;min-height:44px;min-width:44px;padding:0 12px;border-radius:999px;border:1px solid rgba(220,230,255,.35);background:rgba(255,255,255,.06);color:#e6e9ff;font:13px system-ui,sans-serif;cursor:pointer}
+.ears-hf:focus-visible{outline:none;box-shadow:0 0 0 2px #7cf3ff}
+.ears-hf.ears-hf-active,.ears-hf[aria-pressed=true]{background:#7c3aed;border-color:#c4b5fd;color:#fff}
+.ears-hf[hidden]{display:none}
+.ears-hf-pill{display:flex;align-items:center;gap:10px;margin:10px 4px 0;padding:8px 10px 8px 14px;border-radius:999px;background:#1e1038;border:2px solid #c4b5fd;color:#f5f3ff;font:14px/1.2 system-ui,sans-serif;font-weight:600}
+.ears-hf-pill[hidden]{display:none}
+.ears-hf-pill[data-state=listening]{animation:ears-pulse 1.2s ease-out infinite}
+.ears-hf-label{flex:1;min-width:0}
+.ears-hf-stop{flex:0 0 auto;min-width:44px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid #fef3c7;background:#fbbf24;color:#1a1028;font:14px system-ui,sans-serif;font-weight:700;cursor:pointer}
+.ears-hf-stop:focus-visible{outline:none;box-shadow:0 0 0 2px #7cf3ff}
