@@ -1,0 +1,40 @@
+{
+  "kind": "ara_ibm_bit_pool",
+  "version": 1,
+  "backend": "ibm_fez",
+  "job_id": "dbm91jt8mdtc73d7h6ng",
+  "source_file": "bell_fez_result.json",
+  "method": "SHA-256 iterated expansion of sorted counts + job_id + salt",
+  "rounds": 16,
+  "seed_count": 8,
+  "seeds_hex": [
+    "b1858b3461a3190f805ee63769f6aa4345f8737a73d2631c664f270ab4df1259",
+    "7d929e21ec7fc9c03450de138922ae92af92cb45164082b3c457a7baeec34223",
+    "a4f3212f85f3c213ff166ab441ac6067f3b4d5d1a0656087eb8d98c0c53bebe2",
+    "f144bbead89252e431c066bfd517e2257057a6dc27d487d50eb689674fc9b1e5",
+    "6362eb674bca682ceba1f8e4814a5df5b342aa93ffd799ce2be124edc60481a0",
+    "ea20b214b8f7e8cc5107a20283c948fdbd11b7aecd0b9a5604817188a27b18b5",
+    "13c5e9328cae592b3b9ff531e9f08cbabb0fe50dcb4870ef1c6e5482e19cd251",
+    "032591c7ba0fe66c973ab5cef683c3336d4d2a1726a5b9bdf2b7fe2ddb77595e"
+  ],
+  "usage": "mood-loop / idle gestures / daily spark ONLY. Not for keys, auth, tokens, passwords, or any security-sensitive use. If the pool is empty or unavailable, fall back to secrets.SystemRandom / os.urandom (CSPRNG) for the same non-security UI purposes.",
+  "allowed_uses": [
+    "mood-loop",
+    "idle-gestures",
+    "daily-spark"
+  ],
+  "forbidden_uses": [
+    "keys",
+    "auth",
+    "tokens",
+    "passwords",
+    "cryptography"
+  ],
+  "csprng_fallback": "secrets.SystemRandom / os.urandom when pool missing or exhausted",
+  "honesty": {
+    "hardware_label": "real hardware (seed material from measurement counts)",
+    "not_security_rng": true,
+    "whitened_not_raw_qubits": true
+  },
+  "generated_at_et": "2026-11-05 09:27:40 EST"
+}

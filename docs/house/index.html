@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ara's House</title>
+<meta name="description" content="Ara's house: walk with her, ask her to take or set a light, change the mood or the night.">
+<meta name="theme-color" content="#07061a">
+<link rel="icon" href="../app/icons/icon-192.png">
+<style>
+html,body{margin:0;height:100%;background:#07061a;overflow:hidden;color:#e9e4ff;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+#house{position:fixed;inset:0}
+header{position:fixed;top:0;left:0;right:0;z-index:5;padding:max(8px,env(safe-area-inset-top)) 14px 8px;background:linear-gradient(rgba(7,6,26,.82),rgba(7,6,26,0));pointer-events:none;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header a{pointer-events:auto;color:#e9e4ff;text-decoration:none;border:1px solid rgba(233,228,255,.28);border-radius:999px;padding:5px 12px;font-size:13px;background:rgba(7,6,26,.5)}
+header .note{font-size:12px;opacity:.75;flex-basis:100%}
+#ask{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:6;display:flex;gap:6px;max-width:92vw;width:460px}
+#askq{flex:1;padding:10px 12px;border-radius:12px;border:1px solid #6b5fb0;background:rgba(7,6,26,.85);color:#e9e4ff;font:inherit}
+#askb{padding:10px 16px;border-radius:12px;border:0;background:#7a5cff;color:#fff;font:inherit;font-weight:600}
+#askr{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:6;max-width:88vw;width:440px;padding:10px 14px;border-radius:12px;background:rgba(7,6,26,.88);color:#e9e4ff;pointer-events:none;box-sizing:border-box}
+.hint{position:fixed;right:12px;bottom:120px;z-index:5;font-size:12px;opacity:.7;max-width:46vw;text-align:right;pointer-events:none}
+</style>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three/build/three.module.js", "three/addons/": "../vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<header>
+  <a href="../app/">&larr; Back to Ara</a>
+  <a href="../">Front door</a>
+  <div class="note">Her house. Tap the floor to walk with her. Ask her to go to the window, garden, hearth, shelf or bench, to take or set a light, or to make it night. If she refuses something, the room just dims. AI-generated. Ara is not for sale.</div>
+</header>
+<div id="house"></div>
+<form id="ask" autocomplete="off">
+  <input id="askq" maxlength="300" placeholder="Ask Ara… (try “go to the window”)" aria-label="Ask Ara">
+  <button id="askb">Ask</button>
+</form>
+<div id="askr" hidden role="status" aria-live="polite"></div>
+<script type="module">
+import { BRAIN_URL } from './config.js';
+const f = document.getElementById('ask'), q = document.getElementById('askq'), b = document.getElementById('askb'), out = document.getElementById('askr');
+if (!String(BRAIN_URL || '').trim()) f.hidden = true;
+let t;
+const show = s => { out.textContent = s; out.hidden = false; clearTimeout(t); t = setTimeout(() => { out.hidden = true; }, 9000); };
+f.addEventListener('submit', async e => {
+  e.preventDefault(); const text = q.value.trim(); if (!text || b.disabled || !window.araHouse) return;
+  b.disabled = q.disabled = true; q.value = ''; out.textContent = '…'; out.hidden = false; clearTimeout(t);
+  try { const r = await window.araHouse.askMind(text); show((r && (r.reply || r.error)) || 'Ara is resting. Try again in a minute.'); }
+  catch (err) { show('Ara is resting. Try again in a minute.'); }
+  finally { b.disabled = q.disabled = false; q.focus(); }
+});
+</script>
+<script type="module">
+  import { mountHouse } from './house-embed.js';
+  window.araHouse = await mountHouse(document.getElementById('house'), { mode: 'standalone', body: 'glb', guest: true });
+  const go = new URLSearchParams(location.search).get('go');
+  if (go && window.araHouse && window.araHouse.act) { try { window.araHouse.act({ action: 'go', args: { spot: go } }); } catch (e) {} }
+</script>
+<script type="module">import('./quantum-receipt.js').then(m => m.mountQuantumReceipt()).then(r => { window.araQReceipt = r; window.araQPool = r.qpool; }).catch(e => console.warn('qreceipt', e));</script>
+</body>
+</html>
