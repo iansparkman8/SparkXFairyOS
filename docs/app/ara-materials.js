@@ -54,7 +54,31 @@ float araHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453
   };
 }
 
-export async function upgradeAraMaterials(root, { base = "./tex/", phone = false, faceMap = null, faceRect = null } = {}) {
+// Below the hips the gown dissolves into sheer flowing ribbons (reference art). UV-independent: ribbons follow the
+// angle around the body axis in world space, so any gown mesh works. Smooth alpha blend (alphaHash looked grainy).
+function ribbons(p, box) {
+  const prev = p.onBeforeCompile, prevKey = p.customProgramCacheKey();
+  p.transparent = true; p.depthWrite = true; p.side = THREE.DoubleSide; // opaque top writes depth; body is opaque so sorting holds
+  p.customProgramCacheKey = () => prevKey + "|ribbons";
+  const c = box.getCenter(new THREE.Vector3());
+  p.onBeforeCompile = (sh, r) => {
+    prev(sh, r);
+    sh.uniforms.uGownBox = { value: new THREE.Vector4(box.min.y, box.max.y, c.x, c.z) };
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vAraW;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvAraW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vAraW; uniform vec4 uGownBox;")
+      .replace("#include <alphamap_fragment>", `#include <alphamap_fragment>
+{ float h = clamp((vAraW.y - uGownBox.x) / max(uGownBox.y - uGownBox.x, 1e-3), 0.0, 1.0);
+  float a = atan(vAraW.x - uGownBox.z, vAraW.z - uGownBox.w);
+  float w = sin(a * 9.0 + h * 5.0) * 0.35 + sin(a * 23.0 - h * 9.0) * 0.15;  // ribbons drift and cross
+  float rib = smoothstep(0.25, 0.7, 0.5 + 0.5 * sin(a * 13.0 + w * 3.0 + h * 2.0));
+  float open = 1.0 - smoothstep(0.38, 0.6, h);                               // hips down
+  diffuseColor.a *= mix(1.0, 0.06 + 0.84 * rib, open); }`);
+  };
+}
+
+export async function upgradeAraMaterials(root, { base = "./tex/", phone = false, faceMap = null, faceRect = null, gownRibbons = true } = {}) {
+  root.updateMatrixWorld(true);
   const [skinN, sparkle, hairN, hairA, weaveN, face, voileA, voileN] = await Promise.all([
     tex(`${base}skin_detail_normal.webp`, 28), tex(`${base}sparkle.webp`, 1, true),
     tex(`${base}hair_strand_normal.webp`, 6), tex(`${base}hair_aniso.webp`, 6),
@@ -89,12 +113,13 @@ export async function upgradeAraMaterials(root, { base = "./tex/", phone = false
           clearcoat: phone ? 0 : 0.6, clearcoatRoughness: 0.15, clearcoatNormalMap: weaveN, clearcoatNormalScale: new THREE.Vector2(0.35, 0.35),
           sheen: 0.6, sheenRoughness: 0.25, sheenColor: new THREE.Color(0xd8dcff),
           emissive: new THREE.Color(0xc8d0ff), emissiveMap: m.map, emissiveIntensity: 0.75, // holographic inner glow
-        }); patch(p, { sparkle, rep: 96, strength: phone ? 1.8 : 3.0 }); break; // glitter everywhere
+        }); patch(p, { sparkle, rep: 96, strength: phone ? 1.8 : 3.0 }); // glitter everywhere
+          if (gownRibbons) ribbons(p, new THREE.Box3().setFromObject(o)); break; // skirt opens into sheer ribbons like the art
         case "M_sheer": case "ara_sleeve_sheer": p = toPhysical(m, {
           iridescence: 0.8, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 520],
           roughness: 0.3, sheen: 0.9, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xeef0ff),
-          alphaMap: voileA, normalMap: voileN, normalScale: new THREE.Vector2(0.8, 0.8), // gathered voile folds + weave
-          transparent: true, opacity: 0.75, color: new THREE.Color(0xdcdcf4), depthWrite: false, side: THREE.DoubleSide,
+          alphaMap: phone ? null : voileA, normalMap: voileN, normalScale: new THREE.Vector2(0.8, 0.8), // gathered voile folds + weave
+          transparent: true, opacity: phone ? 0.5 : 0.75, // phone: flat 50% veil so the arms stay covered on small screens color: new THREE.Color(0xdcdcf4), depthWrite: false, side: THREE.DoubleSide,
           emissive: new THREE.Color(0x000000),
         }); patch(p, { sparkle, rep: 18, strength: phone ? 0.5 : 0.9 }); break;
         case "M_wing": p = toPhysical(m, {

@@ -29,7 +29,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   root.updateMatrixWorld(true);
   // Textures & Materials drop-in: holographic gown, glitter skin/wings, voile sleeves, hair. Phone gets lighter sparkle.
   let araMat = { update() {} };
-  try { araMat = await upgradeAraMaterials(root, { base: new URL("./body/tex/", import.meta.url).href, phone: matchMedia("(max-width: 760px)").matches }); } catch (e) { console.warn("ara-materials failed, keeping GLB materials", e); }
+  try { araMat = await upgradeAraMaterials(root, { base: new URL("./body/tex/", import.meta.url).href, phone: matchMedia("(max-width: 760px)").matches, gownRibbons: false }); } catch (e) { console.warn("ara-materials failed, keeping GLB materials", e); }
   const box = new THREE.Box3().setFromObject(root), H = box.getSize(new THREE.Vector3()).y || 1.7;
 
   // Her spotlight and the red glow at her feet travel with her.
