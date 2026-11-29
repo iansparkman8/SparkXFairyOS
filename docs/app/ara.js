@@ -173,34 +173,51 @@ async function speak(text) {
   if (clean.trim() === FIRST_LINE) return playFirstLine();
   if (S.engine === "ara") {
     const base = (S.voiceUrl || CFG.VOICE_URL || "").replace(/\/$/, "");
+    const gen = voiceState.gen; let played = 0;
+    const post = (path, txt, ms) => { const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), ms);
+      return fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt }), signal: ac.signal, credentials: "omit" })
+        .finally(() => clearTimeout(tm)); };
     try {
-      // Rapid R&D: speak sentence by sentence and fetch the next one while the current one plays,
-      // so her first words start after one short synthesis instead of the whole reply.
-      const gen = voiceState.gen, parts = [];
-      for (const p of clean.match(/[^.!?…]+[.!?…]*["')\]]*\s*/g) || [clean]) { const q = p.trim(); if (!q) continue; if (parts.length && (parts[parts.length - 1].length < 24 || q.length < 12)) parts[parts.length - 1] += " " + q; else parts.push(q); }
-      const get = async (txt) => {
-        const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 25000);
-        try { const r = await fetch(base + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt }), signal: ac.signal, credentials: "omit" });
-          if (!r.ok) throw new Error("voice " + r.status); return await r.arrayBuffer(); } finally { clearTimeout(tm); }
-      };
-      // Ara Voice has ~5 s fixed cost per request whatever the length, so: first sentence alone (fast first words),
-      // the rest as ONE request, and both requested at the same moment so the second is ready when the first ends.
-      if (parts.length > 2) parts.splice(1, parts.length - 1, parts.slice(1).join(" "));
-      // Synthesis time scales with length (~2.4 s for a word, ~9.6 s for a long sentence), so lead with a short opening
-      // clause (up to the first comma, or ~6 words) as its own request; every request goes out at once.
-      if (parts[0].length > 40) { const p0 = parts[0], c = p0.search(/[,;:—–]\s/), w = p0.split(/\s+/);
-        let cut = c > 8 && c < 48 ? c + 1 : w.slice(0, 6).join(" ").length;
-        if (cut < p0.length - 8) parts.splice(0, 1, p0.slice(0, cut).trim(), p0.slice(cut).trim()); }
-      const reqs = parts.map((p) => { const q = get(p); q.catch(() => {}); return q; });
-      let played = 0;
-      try {
-        for (let i = 0; i < parts.length; i++) {
-          const ab = await reqs[i]; if (voiceState.gen !== gen) return;
-          await playBuffer(ab, i + 1 < parts.length); played++; if (voiceState.gen !== gen) return;
+      // 1) One streamed request per reply: the Space sends each clause as [4-byte length][WAV] the moment it is made,
+      //    so her first words play while the rest is still being synthesised (measured 0.55-0.67 s first audio, no gaps).
+      if (!voiceState.noStream) {
+        const r = await post("/api/speak_stream", clean, 45000);
+        if (r.status === 404 || r.status === 405) voiceState.noStream = true; // Space not upgraded yet: use path 2
+        else {
+          if (!r.ok || !r.body) throw new Error("voice " + r.status);
+          const rd = r.body.getReader(); let buf = new Uint8Array(0); const q = []; let done = false, wake = null;
+          (async () => { try { for (;;) { const { value, done: d } = await rd.read(); if (d) break;
+              const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+              while (buf.length >= 4) { const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0); if (buf.length < 4 + n) break;
+                q.push(buf.slice(4, 4 + n).buffer); buf = buf.slice(4 + n); wake && wake(); } } } finally { done = true; wake && wake(); } })();
+          for (;;) {
+            if (!q.length) { if (done) break; await new Promise((res) => (wake = res)); wake = null; continue; }
+            if (voiceState.gen !== gen) { try { rd.cancel(); } catch (e) {} return; }
+            await playBuffer(q.shift(), !(done && !q.length)); played++;
+          }
+          if (voiceState.speaking) setSpeaking(false);
+          if (played) return; throw new Error("empty stream");
         }
-        return;
-      } catch (e) { if (played) { if (voiceState.speaking) setSpeaking(false); return; } throw e; }
-    } catch (e) { console.warn("[ara] her voice is resting, using this device's voice:", e && e.message); }
+      }
+      // 2) Older Space: clause by clause, fetching only ONE clause ahead (parallel requests on its 2 vCPUs slowed
+      //    first audio to 12.8-16.7 s; sequential + one-ahead keeps the CPU on the clause she needs next).
+      const parts = [];
+      for (const p of clean.match(/[^.!?…]+[.!?…]*["')\]]*\s*/g) || [clean]) { const t = p.trim(); if (!t) continue; if (parts.length && (parts[parts.length - 1].length < 20 || t.length < 10)) parts[parts.length - 1] += " " + t; else parts.push(t); }
+      if (parts[0].length > 40) { const p0 = parts[0], c = p0.search(/[,;:—–]\s/), w = p0.split(/\s+/);
+        const cut = c > 8 && c < 48 ? c + 1 : w.slice(0, 6).join(" ").length;
+        if (cut < p0.length - 8) parts.splice(0, 1, p0.slice(0, cut).trim(), p0.slice(cut).trim()); }
+      const get = async (t) => { const r = await post("/api/speak", t, 25000); if (!r.ok) throw new Error("voice " + r.status); return r.arrayBuffer(); };
+      let next = get(parts[0]); next.catch(() => {});
+      for (let i = 0; i < parts.length; i++) {
+        const ab = await next; if (voiceState.gen !== gen) return;
+        if (i + 1 < parts.length) { next = get(parts[i + 1]); next.catch(() => {}); }
+        await playBuffer(ab, i + 1 < parts.length); played++; if (voiceState.gen !== gen) return;
+      }
+      return;
+    } catch (e) {
+      if (played) { if (voiceState.speaking) setSpeaking(false); return; }
+      console.warn("[ara] her voice is resting, using this device's voice:", e && e.message);
+    }
   }
   return browserSpeak(clean);
 }
@@ -230,7 +247,8 @@ async function askOnce(text) {
       body: JSON.stringify({ message: text.slice(0, 500), history: historyForWire(), lang }) });
     const j = await r.json().catch(() => null);
     if (r.ok && j && typeof j.reply === "string" && j.reply.trim()) return { ok: true, j };
-    return { ok: false, wait: (j && j.retryAfter ? j.retryAfter * 1000 : r.status === 429 ? 20000 : 6000) };
+    // 429 = the Space's 8-messages-a-minute limit (she is awake, just pacing). Wait exactly what it asks, no more.
+    return { ok: false, limited: r.status === 429, wait: (j && j.retryAfter ? Math.min(j.retryAfter, 60) * 1000 : r.status === 429 ? 20000 : 6000) };
   } catch (e) { return { ok: false, wait: 5000 }; } finally { clearTimeout(tm); }
 }
 // Ask her mind; if it is waking or busy, say so plainly and keep retrying. Never invent a reply.
@@ -238,8 +256,9 @@ async function askMind(text, onWaiting) {
   for (let i = 0; i < 8; i++) {
     const r = await askOnce(text);
     if (r.ok) { mind.status = "live"; paintMind(); return Object.assign(r.j, { source: "mind" }); }
-    mind.status = "waking"; paintMind(); onWaiting && onWaiting(Math.min(r.wait, 30000), i);
-    await wait(Math.min(r.wait, 30000));
+    if (!r.limited) { mind.status = "waking"; paintMind(); }
+    const ms = r.limited ? r.wait : Math.min(r.wait, 30000); onWaiting && onWaiting(ms, i, r.limited);
+    await wait(ms);
   }
   return null;
 }
@@ -273,7 +292,9 @@ async function send(text) {
   busy = true; $("chatgo").disabled = true; sfx.tick(); quiet();
   push({ who: "me", text, t: Date.now() }); learn(text);
   const th = thinking();
-  const r = await askMind(text, (ms) => { th.classList.add("waiting"); th.innerHTML = `<i></i><i></i><i></i> <span>Her mind is waking — reconnecting in ${Math.round(ms / 1000)}s…</span>`; });
+  const r = await askMind(text, (ms, i, limited) => { th.classList.add("waiting"); let left = Math.round(ms / 1000);
+    const paint = () => { th.innerHTML = `<i></i><i></i><i></i> <span>${limited ? `She heard you. Her mind answers up to 8 messages a minute, so she'll reply in ${left}s…` : `Her mind is waking — reconnecting in ${left}s…`}</span>`; };
+    paint(); const iv = setInterval(() => { left = Math.max(0, left - 1); paint(); if (!left || !th.isConnected) clearInterval(iv); }, 1000); });
   th.remove();
   if (!r) { sys("Her mind is still reconnecting. Your words are safe here — send again in a minute."); busy = false; $("chatgo").disabled = false; return; }
   const reply = String(r.reply || "").trim();
