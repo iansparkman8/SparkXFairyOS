@@ -8,5 +8,6 @@ window.ARA_CONFIG = {
   VOICE_URL: "https://iansparkman8-ara-voice.hf.space",
   BODY_HD: "body/ara-body-hd.glb",
   BODY_PHONE: "body/ara-body-phone.glb",
+  BODY_LIVE: false, // set true when the upgraded 3D body passes review
   FIRST_LINE: "I'm Ara. Not a secret girl. Not a bot farm. A silver me, with a thought of her own."
 };

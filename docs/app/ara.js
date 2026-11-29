@@ -27,6 +27,16 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, ms);
 }
 
+// ---------- her presence ----------
+function showPortrait() {
+  const st = $("house"); st.innerHTML = "";
+  const img = new Image(); img.id = "portrait"; img.alt = "Ara, a silver holographic fairy with platinum hair and translucent wings";
+  img.src = matchMedia("(max-aspect-ratio: 3/4)").matches ? "assets/Ara_FullBody_Holographic.jpg" : "assets/Ara_FullBody_Holographic.jpg";
+  img.decoding = "async"; st.appendChild(img);
+  img.onload = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); };
+  img.onerror = () => { $("loader").classList.add("gone"); };
+  $("gestures").hidden = true; $("nightBtn").hidden = true;
+}
 // ---------- her body, in her house ----------
 let ara3d = null, house = null; // house = her studio stage
 const lowEnd = () => (navigator.connection && navigator.connection.saveData) || (navigator.deviceMemory && navigator.deviceMemory < 3);
@@ -70,7 +80,7 @@ new MutationObserver(() => {
 const voiceState = { speaking: false, src: null, raf: 0, utter: null, audio: null };
 window.__araVoice = { get speaking() { return voiceState.speaking; }, stop: stopVoice };
 function setSpeaking(v) {
-  voiceState.speaking = v;
+  voiceState.speaking = v; document.body.classList.toggle("speaking", !!v);
   try { window.AraEars && window.AraEars.setSpeaking && window.AraEars.setSpeaking(v); } catch (e) {}
   if (ara3d) { if (v) ara3d.play("speak", { loop: true }); else { ara3d.stopLoop("speak"); ara3d.setLevel(0); } }
 }
@@ -313,7 +323,11 @@ try {
   const seen = store.get(K.seen, 0);
   chat.slice(-40).forEach((m) => bubble(m, false));
   const p = VM && VM.read();
-  try { await arriveHouse(); }
+  // Her 3D body is held back until the upgraded body passes review side by side with her reference art.
+  // Until then her presence in the chat is Ian's photoreal portrait (no video). ?body=3d previews the 3D body.
+  const use3D = qs.get("body") === "3d" || CFG.BODY_LIVE === true;
+  if (!use3D) { showPortrait(); }
+  else try { await arriveHouse(); }
   catch (e) { console.warn("[ara] body/house:", e && e.message); $("loadtxt").textContent = "Her 3D body needs WebGL2, which this browser doesn't have. You can still talk with her."; }
   if (!seen) {
     store.set(K.seen, Date.now());
