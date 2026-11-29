@@ -4,6 +4,7 @@
 // smile shape, and her own spotlight with a red glow at her feet. Honest limit: the rig has no eyelids, so no blink.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { upgradeAraMaterials } from "./ara-materials.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 export function webgl2() { try { return !!document.createElement("canvas").getContext("webgl2"); } catch (e) { return false; } }
@@ -26,6 +27,9 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     if (o.isBone) { if (o.name === "head") head = o; else if (o.name === "neck") neck = o; else if (o.name === "chest") chest = o; else if (o.name === "jaw") jaw = o; }
   });
   root.updateMatrixWorld(true);
+  // Textures & Materials drop-in: holographic gown, glitter skin/wings, voile sleeves, hair. Phone gets lighter sparkle.
+  let araMat = { update() {} };
+  try { araMat = await upgradeAraMaterials(root, { base: new URL("./body/tex/", import.meta.url).href, phone: matchMedia("(max-width: 760px)").matches }); } catch (e) { console.warn("ara-materials failed, keeping GLB materials", e); }
   const box = new THREE.Box3().setFromObject(root), H = box.getSize(new THREE.Vector3()).y || 1.7;
 
   // Her spotlight and the red glow at her feet travel with her.
@@ -83,6 +87,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   function update() {
     const dt = Math.min(clock.getDelta(), 0.05); t += dt;
     mixer.update(dt);
+    araMat.update(t);
     // breathing on top of every clip
     if (chest) chest.rotateX(Math.sin(t * 1.6) * 0.012);
     // head toward the guest
