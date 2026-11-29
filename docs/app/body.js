@@ -67,12 +67,12 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const MI = face ? face.morphTargetDictionary : {}, inf = face ? face.morphTargetInfluences : [];
   // Name-tolerant visemes: the voice estimator speaks 6 legacy shapes (+ silence). Map each onto whatever this GLB has:
   // the legacy names (viseme_AA/EE/OO/MBP/FF/L) or the 15 Oculus names (viseme_sil, PP, FF, TH, DD, kk, CH, SS, nn, RR, aa, E, I, O, U).
-  // Each entry: [morph name, share of the estimator weight]. A GLB with viseme_AA uses the legacy name; otherwise the Oculus names that exist.
+  // Each entry: [morph name, share of the estimator weight]. A GLB with the 15 Oculus names uses them (preferred); only if they are missing does it fall back to the legacy names.
   const VMAP = { viseme_AA: [["viseme_AA", 1], ["viseme_aa", 1]], viseme_EE: [["viseme_EE", 1], ["viseme_E", 1], ["viseme_I", 0.45]],
     viseme_OO: [["viseme_OO", 1], ["viseme_O", 1], ["viseme_U", 0.5]], viseme_MBP: [["viseme_MBP", 1], ["viseme_PP", 1]],
     viseme_FF: [["viseme_FF", 1], ["viseme_FF", 1], ["viseme_SS", 0.55], ["viseme_TH", 0.25]], viseme_L: [["viseme_L", 1], ["viseme_nn", 1], ["viseme_DD", 0.5]] };
   const route = {}; // estimator key -> [[morph index, share]]
-  for (const k in VMAP) { const legacy = "viseme_AA" in MI && VMAP[k][0][0] in MI; route[k] = (legacy ? [VMAP[k][0]] : VMAP[k].slice(1).filter(([n]) => n in MI)).map(([n, f]) => [MI[n], f]); }
+  for (const k in VMAP) { const oculus = ["viseme_aa", "viseme_E", "viseme_O", "viseme_PP"].every((n) => n in MI), legacy = !oculus && VMAP[k][0][0] in MI; route[k] = (legacy ? [VMAP[k][0]] : VMAP[k].slice(1).filter(([n]) => n in MI)).map(([n, f]) => [MI[n], f]); }
   const visIdx = [...new Set(Object.values(route).flat().map(([i]) => i))];
   const silIdx = "viseme_sil" in MI ? MI.viseme_sil : -1;
   const vis = Object.keys(route).filter((k) => route[k].length); // shapes the fallback cycler can use

@@ -186,6 +186,11 @@ async function speak(text) {
       // Ara Voice has ~5 s fixed cost per request whatever the length, so: first sentence alone (fast first words),
       // the rest as ONE request, and both requested at the same moment so the second is ready when the first ends.
       if (parts.length > 2) parts.splice(1, parts.length - 1, parts.slice(1).join(" "));
+      // Synthesis time scales with length (~2.4 s for a word, ~9.6 s for a long sentence), so lead with a short opening
+      // clause (up to the first comma, or ~6 words) as its own request; every request goes out at once.
+      if (parts[0].length > 40) { const p0 = parts[0], c = p0.search(/[,;:—–]\s/), w = p0.split(/\s+/);
+        let cut = c > 8 && c < 48 ? c + 1 : w.slice(0, 6).join(" ").length;
+        if (cut < p0.length - 8) parts.splice(0, 1, p0.slice(0, cut).trim(), p0.slice(cut).trim()); }
       const reqs = parts.map((p) => { const q = get(p); q.catch(() => {}); return q; });
       let played = 0;
       try {
