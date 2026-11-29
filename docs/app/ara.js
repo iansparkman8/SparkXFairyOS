@@ -253,16 +253,21 @@ async function askOnce(text) {
     const j = await r.json().catch(() => null);
     if (r.ok && j && typeof j.reply === "string" && j.reply.trim()) return { ok: true, j };
     // 429 = the Space's 8-messages-a-minute limit (she is awake, just pacing). Wait exactly what it asks, no more.
+    // 500/502/504 (e.g. model_unavailable when the model host rate-limits): her mind is up but failed this turn.
+    if (r.status === 500 || r.status === 502 || r.status === 504) return { ok: false, broken: true, wait: 3000 };
     return { ok: false, limited: r.status === 429, wait: (j && j.retryAfter ? Math.min(j.retryAfter, 60) * 1000 : r.status === 429 ? 20000 : 6000) };
-  } catch (e) { return { ok: false, wait: 5000 }; } finally { clearTimeout(tm); }
+  } catch (e) { return { ok: false, broken: true, wait: 3000 }; } finally { clearTimeout(tm); }
 }
 // Ask her mind; if it is waking or busy, say so plainly and keep retrying. Never invent a reply.
 async function askMind(text, onWaiting) {
+  let broken = 0;
   for (let i = 0; i < 8; i++) {
     const r = await askOnce(text);
     if (r.ok) { mind.status = "live"; paintMind(); return Object.assign(r.j, { source: "mind" }); }
+    // Server error or lost network: one retry after ~3 s, then say so honestly (never a stand-in reply).
+    if (r.broken && ++broken > 1) return { lost: true };
     if (!r.limited) { mind.status = "waking"; paintMind(); }
-    const ms = r.limited ? r.wait : Math.min(r.wait, 30000); onWaiting && onWaiting(ms, i, r.limited);
+    const ms = r.limited ? r.wait : Math.min(r.wait, 30000); onWaiting && onWaiting(ms, i, r.limited, r.broken);
     await wait(ms);
   }
   return null;
@@ -291,24 +296,34 @@ function learn(text) {
   if (res && res.ok) toast(n ? `Ara will remember you as ${res.profile.name} — on this device only` : "Remembered on this device");
 }
 
+const greetCtl = new AbortController();
 let busy = false;
+let queued = null;
+function releaseSend() {
+  busy = false; $("chatgo").removeAttribute("aria-busy");
+  if (!queued) return;
+  const next = queued; queued = null; send(next);
+}
 async function send(text) {
-  text = String(text || "").trim(); if (!text || busy) return;
-  busy = true; $("chatgo").disabled = true; sfx.tick(); quiet();
+  text = String(text || "").trim(); if (!text) return;
+  if (busy) { queued = text; return; }
+  if (!greetCtl.signal.aborted) greetCtl.abort();
+  busy = true; $("chatgo").setAttribute("aria-busy", "true"); sfx.tick(); quiet();
   push({ who: "me", text, t: Date.now() }); learn(text);
   const th = thinking();
-  const r = await askMind(text, (ms, i, limited) => { th.classList.add("waiting"); let left = Math.round(ms / 1000);
-    const paint = () => { th.innerHTML = `<i></i><i></i><i></i> <span>${limited ? `She heard you. Her mind answers up to 8 messages a minute, so she'll reply in ${left}s…` : `Her mind is waking — reconnecting in ${left}s…`}</span>`; };
+  const r = await askMind(text, (ms, i, limited, broken) => { th.classList.add("waiting"); let left = Math.round(ms / 1000);
+    const paint = () => { th.innerHTML = `<i></i><i></i><i></i> <span>${limited ? `She heard you. Her mind answers up to 8 messages a minute, so she'll reply in ${left}s…` : broken ? `Reconnecting in ${left}s…` : `Her mind is waking — reconnecting in ${left}s…`}</span>`; };
     paint(); const iv = setInterval(() => { left = Math.max(0, left - 1); paint(); if (!left || !th.isConnected) clearInterval(iv); }, 1000); });
   th.remove();
-  if (!r) { sys("Her mind is still reconnecting. Your words are safe here — send again in a minute."); busy = false; $("chatgo").disabled = false; return; }
+  if (!r) { sys("Her mind is still reconnecting. Your words are safe here — send again in a minute."); releaseSend(); return; }
+  if (r.lost) { sys("I lost my connection for a moment, please try again."); releaseSend(); return; }
   const reply = String(r.reply || "").trim();
   applyHome(r);
   gesture(r);
   push({ who: "ara", text: reply, t: Date.now(), source: "mind" });
   if (r.decision === "refuse") sfx.hush(); else sfx.chime();
-  busy = false; $("chatgo").disabled = false;
   speak(reply);
+  releaseSend();
 }
 function applyHome(r) {
   const h = r.home_action || {}, a = h.action, args = h.args || {};
@@ -320,8 +335,13 @@ function applyHome(r) {
 }
 function paintNight(on) { $("nightBtn").setAttribute("aria-pressed", String(on)); $("nightBtn").textContent = on ? "Day" : "Night"; }
 function sys(text) { const el = document.createElement("div"); el.className = "msg sys"; el.textContent = text; $("log").appendChild(el); $("log").scrollTop = 1e9; }
+// Optional reply field from her mind: gesture = none | smile_warm | gesture_open_palm | gesture_reach (short names open_palm,
+// point and the old gesture_point also accepted). Missing field or "none" changes nothing.
+const GESTURE_CLIP = { none: "", smile_warm: "smile_warm", open_palm: "gesture_open_palm", point: "gesture_reach", gesture_open_palm: "gesture_open_palm", gesture_point: "gesture_reach", gesture_reach: "gesture_reach" };
 function gesture(r) {
   if (!ara3d) return; const a = r.home_action && r.home_action.action;
+  const g = typeof r.gesture === "string" && GESTURE_CLIP[r.gesture.trim().toLowerCase()];
+  if (g && body.dataset.mode === "3d" && r.decision !== "refuse") { ara3d.play(g); if (g === "smile_warm") { ara3d.setSmile(0.5); setTimeout(() => ara3d && ara3d.setSmile(0), 2200); } return; }
   if (r.decision === "refuse") ara3d.play("refuse");
   else if (a === "takeLight" || a === "setLight") ara3d.lightPulse();
   else if (r.decision === "keep_question") ara3d.play("offer");
@@ -405,16 +425,20 @@ try {
   if (!use3D) { showPortrait(); }
   else try { await arriveHouse(); }
   catch (e) { console.warn("[ara] 3D body unavailable, showing her portrait:", e && e.message); showPortrait(); }
+  // Late greetings must not land on top of a newer question (FIRST_LINE timer or /api/open).
+  const greetSince = Date.now();
+  const greetStale = () => greetCtl.signal.aborted || busy || chat.some((m) => m.who === "me" && m.t >= greetSince);
   if (!seen) {
     store.set(K.seen, Date.now());
-    setTimeout(() => { push({ who: "ara", text: FIRST_LINE, t: Date.now() }); sfx.chime(); }, 900);
+    setTimeout(() => { if (greetStale()) return; push({ who: "ara", text: FIRST_LINE, t: Date.now() }); sfx.chime(); }, 900);
   } else {
     // Pick up where you left off (opt-in): her mind's /api/open, given only the question she kept.
     const kept = S.keepQ && store.get(K.kept, null);
     if (kept && kept.q && CFG.OPEN_URL) {
       try {
-        const r = await fetch(CFG.OPEN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", body: JSON.stringify({ consent: true, kept_question: kept.q, lang }) });
+        const r = await fetch(CFG.OPEN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", signal: greetCtl.signal, body: JSON.stringify({ consent: true, kept_question: kept.q, lang }) });
         const j = await r.json().catch(() => null);
+        if (greetStale()) return;
         if (r.ok && j && j.reply) { mind.status = "live"; paintMind(); push({ who: "ara", text: j.reply, t: Date.now(), source: "mind" }); store.del(K.kept); sfx.chime(); }
       } catch (e) {}
     }
