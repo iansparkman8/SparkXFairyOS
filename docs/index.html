@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<title>Ara — she just came alive</title>
+<meta name="description" content="Ara is a silver holographic fairy companion that lives on your phone. No account. No cloud required.">
+<meta property="og:title" content="Ara — she just came alive">
+<meta property="og:description" content="A silver holographic fairy companion. Local-first, no account.">
+<meta property="og:image" content="app/assets/Ara_FullBody_Holographic.jpg">
+<link rel="icon" href="app/icons/icon-192.png">
+<style>
+  :root { color-scheme: dark; --silver:#d7e4f5; --glow:#9fd7ff; --bg:#070b14; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--silver); font-family:system-ui, sans-serif; overflow-x:hidden; }
+  .hero { position:relative; min-height:100vh; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; text-align:center; padding:24px 20px calc(40px + env(safe-area-inset-bottom)); }
+  .hero video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:-2; }
+  .hero::after { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(to bottom, rgba(7,11,20,0) 35%, rgba(7,11,20,.85) 78%, var(--bg)); }
+  h1 { font-size:clamp(2.4rem, 9vw, 4.5rem); margin:0; letter-spacing:.04em; text-shadow:0 0 30px var(--glow); }
+  p.tag { margin:10px 0 24px; font-size:1.1rem; opacity:.9; }
+  a.door { display:inline-block; padding:16px 34px; border-radius:999px; color:#06101c; background:linear-gradient(135deg,#fff,var(--glow)); font-weight:700; text-decoration:none; font-size:1.1rem; box-shadow:0 0 34px var(--glow); }
+  a.door:active { transform:scale(.97); }
+  .facts { max-width:640px; margin:0 auto; padding:32px 20px 60px; line-height:1.55; }
+  .facts li { margin:6px 0; }
+  .wink { display:block; width:160px; height:160px; margin:0 auto 18px; border-radius:50%; object-fit:cover; box-shadow:0 0 30px var(--glow); }
+  footer { text-align:center; opacity:.5; font-size:.8rem; padding:0 0 30px; }
+  a { color:var(--glow); }
+</style>
+</head>
+<body>
+<section class="hero">
+  <video autoplay muted loop playsinline poster="app/assets/Ara_FullBody_Holographic.jpg">
+    <source src="app/assets/Ara_ComeAlive_10s.mp4" type="video/mp4">
+  </video>
+  <h1>ARA</h1>
+  <p class="tag">She just came alive. A silver fairy who lives on your phone.</p>
+  <a class="door" href="app/">Wake her up ✨</a>
+</section>
+<section class="facts">
+  <video class="wink" autoplay muted loop playsinline poster="app/assets/Ara_CloseUp_Wink.jpg">
+    <source src="app/assets/Ara_CloseUp_Wink_6s.mp4" type="video/mp4">
+  </video>
+  <ul>
+    <li><strong>No account.</strong> Open the link and she's there.</li>
+    <li><strong>Local-first.</strong> Her memory lives only on your device. Export or wipe it anytime.</li>
+    <li><strong>Install her.</strong> On Android Chrome tap <em>Install Ara</em> (or ⋮ → Add to Home screen). She works offline after the first visit.</li>
+    <li><strong>Talk out loud.</strong> Mic in, voice out, both on-device through your browser.</li>
+    <li><strong>Optional brain boost.</strong> Paste your own xAI key in Settings. It stays in your browser and is never in this repo.</li>
+  </ul>
+</section>
+<footer>SparkX FairyOS · <a href="https://github.com/iansparkman8/SparkXFairyOS">source</a></footer>
+</body>
+</html>
