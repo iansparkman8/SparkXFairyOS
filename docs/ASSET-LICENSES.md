@@ -22,3 +22,12 @@ Every binary asset under docs/ must have a row here. The gate fails otherwise: r
 | house/assets/ara-body-phone-v71.glb | replaced with app/body/ara-body-phone.glb. The old v71 baked in the unsourced face photo | as above |
 | house/assets/lythwood_room_1k.hdr.bin | Poly Haven "Lythwood Room" HDRI, 1k (https://polyhaven.com/a/lythwood_room) | CC0 |
 | vendor/three/** | three.js | MIT (vendor/three/LICENSE) |
+| app/body/tex/gown_holo_thickness.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/gown_weave_normal.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/hair_aniso.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/hair_strand_normal.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/skin_detail_normal.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/skin_detail_rough.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/sleeve_voile_alpha.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen_voile.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/sleeve_voile_normal.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen_voile.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
+| app/body/tex/sparkle.webp | Rapid R&D Textures, original procedural tile (numpy/PIL, gen.py; rapid-rd/textures/ara-2026-11-29/NOTE.md), used by app/ara-materials.js | original work for Ian Sparkman, CC0 |
