@@ -12,7 +12,7 @@ export function webgl2() { try { return !!document.createElement("canvas").getCo
 export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await new Promise((res, rej) => loader.load(url, res, (e) => { if (e.total) onProgress(e.loaded / e.total); }, rej));
-  const root = gltf.scene; root.name = "ara_body_root";
+  const root = gltf.scene; root.name = "ara_body_root"; const faces = []; // every body primitive that carries her face shapes
   let face = null, head = null, neck = null, chest = null, jaw = null;
   root.traverse((o) => {
     if (o.isMesh) {
@@ -22,7 +22,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
         if (m.name === "M_wing" || m.name === "M_sheer") { m.depthWrite = false; m.side = THREE.DoubleSide; }
         if (m.name === "M_gown" && "envMapIntensity" in m) m.envMapIntensity = 1.2;
       }
-      if (o.morphTargetDictionary && ("viseme_AA" in o.morphTargetDictionary || "viseme_aa" in o.morphTargetDictionary)) face = o;
+      if (o.morphTargetDictionary && ("viseme_AA" in o.morphTargetDictionary || "viseme_aa" in o.morphTargetDictionary)) { face = o; faces.push(o); }
     }
     if (o.isBone) { if (o.name === "head") head = o; else if (o.name === "neck") neck = o; else if (o.name === "chest") chest = o; else if (o.name === "jaw") jaw = o; }
   });
@@ -46,23 +46,47 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
 
   const mixer = new THREE.AnimationMixer(root);
   const actions = {}; gltf.animations.forEach((c) => { actions[c.name] = mixer.clipAction(c); });
-  let current = actions.idle; if (current) current.play();
+  // Rapid R&D clips (Rigging ara-clips-v2): idle_float, idle_breathe, talk_loop, smile_warm, gesture_open_palm, gesture_reach, pose_reference.
+  // Bone-named tracks merged onto this body; a missing or broken file just leaves her original 11 clips.
+  try {
+    const r = await fetch(new URL("./body/ara-clips-v2.clips.json", import.meta.url));
+    if (r.ok) for (const c of (await r.json()).clips || []) if (!actions[c.name]) actions[c.name] = mixer.clipAction(THREE.AnimationClip.parse(c));
+  } catch (e) { console.warn("[ara] extra clips unavailable:", e && e.message); }
+  if (actions.gesture_reach && !actions.gesture_point) actions.gesture_point = actions.gesture_reach; // old name -> renamed clip
+  if (actions.gesture_point && !actions.gesture_reach) actions.gesture_reach = actions.gesture_point;
+  // Keep every face weights binding alive with a silent all-zero track (weight 0): with no face clip weighted, the
+  // mixer then blends to rest (0) instead of restoring a stale snapshot when the last face clip stops.
+  const morphTracks = new Set(); for (const n in actions) for (const tr of actions[n].getClip().tracks) if (/\.morphTargetInfluences$/.test(tr.name)) morphTracks.add(tr.name);
+  if (morphTracks.size && faces.length) { const n = faces[0].morphTargetInfluences.length;
+    const rest = mixer.clipAction(new THREE.AnimationClip("__face_rest", -1, [...morphTracks].map((tn) => new THREE.NumberKeyframeTrack(tn, [0], new Array(n).fill(0)))));
+    rest.setLoop(THREE.LoopRepeat, Infinity); rest.setEffectiveWeight(0); rest.play(); }
+  const ALIAS = { speak: "talk_loop", open_palm: "gesture_open_palm", point: "gesture_reach", reach: "gesture_reach" };
+  const resolve = (n) => (ALIAS[n] && actions[ALIAS[n]] ? ALIAS[n] : n);
+  const idleName = ["idle_float", "idle_breathe", "idle"].find((n) => actions[n]) || "idle"; // hover loop if Rigging ships it
+  let current = actions[idleName]; if (current) current.play();
   let loopName = null, backT = 0;
+  const base = () => (loopName && actions[loopName]) || actions[idleName]; // what she returns to: talk_loop while speaking, else idle
   function fadeTo(a, loop) {
     if (!a || a === current) return;
     a.reset(); a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); a.clampWhenFinished = !loop; a.enabled = true; a.setEffectiveWeight(1); a.play();
     if (current) current.crossFadeTo(a, 0.45, false); current = a;
   }
-  mixer.addEventListener("finished", (e) => { if (e.action === current && current !== actions.idle && !loopName) fadeTo(actions.idle, true); });
+  const oneShotRunning = () => current && current.loop === THREE.LoopOnce && current.isRunning();
+  mixer.addEventListener("finished", (e) => { if (e.action === current && current !== base()) fadeTo(base(), true); });
   function play(name, { loop = false, hold = 0 } = {}) {
-    if (name === "walk") loop = true;
-    const a = actions[name] || actions.idle; if (!a) return "idle";
-    clearTimeout(backT); loopName = loop && name !== "idle" ? name : null;
-    fadeTo(a, loop || name === "idle");
-    if (hold) backT = setTimeout(() => { loopName = null; fadeTo(actions.idle, true); }, hold);
-    return actions[name] ? name : "idle";
+    name = resolve(name);
+    if (name === "walk" || name === "talk_loop") loop = true;
+    if (name === "idle") name = idleName;
+    const a = actions[name] || actions[idleName]; if (!a) return "idle";
+    clearTimeout(backT); if (loop) loopName = name !== idleName ? name : null;
+    if (loop && loopName && !hold && oneShotRunning()) return name; // let a gesture finish; "finished" then fades to the loop
+    fadeTo(a, loop || name === idleName);
+    if (hold) backT = setTimeout(() => { loopName = null; fadeTo(actions[idleName], true); }, hold);
+    return actions[name] ? name : idleName;
   }
-  function stopLoop(name) { if (!name || loopName === name) { loopName = null; fadeTo(actions.idle, true); } }
+  // Leaving a loop: back to idle now, unless a one-shot gesture is still playing (it returns to idle when it ends).
+  function stopLoop(name) { name = name && resolve(name); if (!name || loopName === name) { loopName = null; if (!oneShotRunning()) fadeTo(actions[idleName], true); } }
+  const weightOf = (n) => { n = resolve(n); const a = actions[n]; return a && a.isRunning() ? +a.getEffectiveWeight().toFixed(3) : 0; };
 
   // Look-at: she turns her head toward her guest (the camera), and follows the pointer a little.
   let camera = null; const look = { x: 0, y: 0 }, ptr = { x: 0, y: 0 };
@@ -80,13 +104,22 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const visIdx = [...new Set(Object.values(route).flat().map(([i]) => i))];
   const silIdx = "viseme_sil" in MI ? MI.viseme_sil : -1;
   const vis = Object.keys(route).filter((k) => route[k].length); // shapes the fallback cycler can use
-  const want = new Float32Array(inf.length || 0);
+  const want = new Float32Array(inf.length || 0), cur = new Float32Array(inf.length || 0); // our own lip state (clips' weights tracks rewrite all shapes)
+  // Shapes our code writes that a clip may also key: write max(clip, ours) so we never cancel her smile_warm smile.
+  const smileIdx = "smile" in MI ? MI.smile : -1;
+  const MAXED = ["mouthSmileLeft", "mouthSmileRight", "eyeSquintLeft", "eyeSquintRight", "eyeSquint"].filter((n) => n in MI).map((n) => MI[n]);
+  const clipVals = faces.map((m) => new Float32Array(m.morphTargetInfluences.length));
+  const writeAll = (i, v) => { for (const m of faces) m.morphTargetInfluences[i] = v; };
   let ext = null, extT = -1, level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
 
   const clock = new THREE.Clock();
   function update() {
     const dt = Math.min(clock.getDelta(), 0.05); t += dt;
-    mixer.update(dt);
+    // The mixer only writes a face shape when the clips' blended value changes, so put back the clips' own last values
+    // (not ours) before it runs; afterwards inf holds exactly what the clips say this frame.
+    for (let k = 0; k < faces.length; k++) { const f = faces[k].morphTargetInfluences, c = clipVals[k]; for (let i = 0; i < c.length; i++) f[i] = c[i]; }
+    mixer.update(dt); // clips first; lip-sync and smile are written after, so the clip can't overwrite the mouth
+    for (let k = 0; k < faces.length; k++) clipVals[k].set(faces[k].morphTargetInfluences);
     araMat.update(t);
     // breathing on top of every clip
     if (chest) chest.rotateX(Math.sin(t * 1.6) * 0.012);
@@ -113,10 +146,12 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
         vclock += dt; if (vclock > 0.1) { vclock = 0; vi = (vi + 1 + ((Math.random() * 2) | 0)) % Math.max(1, vis.length); }
         if (vis.length) for (const [i, f] of route[vis[vi]]) want[i] = Math.min(0.9, level * 1.3) * f;
       }
-      for (const i of visIdx) inf[i] += (want[i] - inf[i]) * 0.5;
-      if (silIdx >= 0) inf[silIdx] += (Math.max(0, 1 - level * 4) * 0.6 - inf[silIdx]) * 0.3;
-      if ("viseme_rest" in MI) inf[MI.viseme_rest] = 0;
-      smile += (smileT - smile) * 0.08; if ("smile" in MI) inf[MI.smile] = smile;
+      // Visemes: ours win (talk_loop has no mouth track). Smoothed in our own buffer, written to every face primitive.
+      for (const i of visIdx) { cur[i] += (want[i] - cur[i]) * 0.5; writeAll(i, cur[i]); }
+      if (silIdx >= 0) { cur[silIdx] += (Math.max(0, 1 - level * 4) * 0.6 - cur[silIdx]) * 0.3; writeAll(silIdx, cur[silIdx]); }
+      if ("viseme_rest" in MI) writeAll(MI.viseme_rest, 0);
+      smile += (smileT - smile) * 0.08; if (smileIdx >= 0) writeAll(smileIdx, Math.max(inf[smileIdx], smile));
+      for (const i of MAXED) writeAll(i, Math.max(inf[i], 0)); // we drive none of these today; the clip's value always survives
     }
     if (jaw && level > 0.02) jaw.rotateX(level * 0.1);
     glow += (glowT - glow) * 0.06; glowT *= 0.985;
@@ -126,8 +161,8 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   }
 
   return {
-    root, mixer, clips: Object.keys(actions), hostUpdates: true, hasBlink: false, height: H,
-    play, stopLoop, update,
+    root, mixer, clips: Object.keys(actions), hostUpdates: true, hasBlink: !!(actions.idle_float || actions.idle_breathe), height: H,
+    play, stopLoop, update, weightOf, get current() { return current ? current.getClip().name : null; },
     setCamera(c) { camera = c; },
     setLevel(v) { levelT = Math.max(0, Math.min(1, v || 0)); },
     setVisemes(w) { ext = w; extT = t; if (window.__araLipProbe) window.__araLipProbe(w, inf.slice ? Array.from(inf) : null); },
