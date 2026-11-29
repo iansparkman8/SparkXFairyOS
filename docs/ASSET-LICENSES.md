@@ -7,8 +7,6 @@ Every binary asset under docs/ must have a row here. The gate fails otherwise: r
 |---|---|---|
 | app/assets/Ara_FullBody_Holographic.jpg | Ian Sparkman's own Ara reference art | owned by Ian Sparkman, all rights reserved |
 | app/assets/Ara_CloseUp_Wink.jpg | Ian Sparkman's own Ara reference art | owned by Ian Sparkman, all rights reserved |
-| app/assets/Ara_CloseUp_Wink_6s.mp4 | Ian's Ara film, made from his own art | owned by Ian Sparkman. Not referenced by the app |
-| app/assets/Ara_ComeAlive_10s.mp4 | Ian's Ara film, made from his own art | owned by Ian Sparkman. Not referenced by the app |
 | app/assets/Ara_ComeAlive_10s.web.mp4 | web encode of the film above | owned by Ian Sparkman. Used on the landing page (docs/index.html) |
 | app/icons/icon-180.png | crop of Ara_CloseUp_Wink.jpg | owned by Ian Sparkman |
 | app/icons/icon-192.png | crop of Ara_CloseUp_Wink.jpg | owned by Ian Sparkman |
