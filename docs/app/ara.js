@@ -51,6 +51,11 @@ async function arriveHouse() {
   const { mountStage } = await import("./stage.js");
   house = mountStage($("house"), ara3d, { hd });
   window.araStage = house;
+  // default eyes: procedural blue-grey iris + cornea, blink dimming, hair COLOR_0 guard. ?eyes=off keeps the GLB eyes.
+  if (qs.get("eyes") !== "off") {
+    try { const { applyAraEyes } = await import("./look/ara-eyes.js"); window.__araEyes = applyAraEyes(ara3d); }
+    catch (e) { console.warn("[eyes] default eyes failed, keeping GLB eyes", e); }
+  }
   body.dataset.mode = "3d"; $("loader").classList.add("gone");
   setTimeout(() => { ara3d.play("smile"); ara3d.setSmile(0.7); setTimeout(() => ara3d.setSmile(0), 2200); }, 1200);
 }
@@ -248,21 +253,16 @@ async function askOnce(text) {
     const j = await r.json().catch(() => null);
     if (r.ok && j && typeof j.reply === "string" && j.reply.trim()) return { ok: true, j };
     // 429 = the Space's 8-messages-a-minute limit (she is awake, just pacing). Wait exactly what it asks, no more.
-    // 500/502/504 (e.g. model_unavailable when the model host rate-limits): her mind is up but failed this turn.
-    if (r.status === 500 || r.status === 502 || r.status === 504) return { ok: false, broken: true, wait: 3000 };
     return { ok: false, limited: r.status === 429, wait: (j && j.retryAfter ? Math.min(j.retryAfter, 60) * 1000 : r.status === 429 ? 20000 : 6000) };
-  } catch (e) { return { ok: false, broken: true, wait: 3000 }; } finally { clearTimeout(tm); }
+  } catch (e) { return { ok: false, wait: 5000 }; } finally { clearTimeout(tm); }
 }
 // Ask her mind; if it is waking or busy, say so plainly and keep retrying. Never invent a reply.
 async function askMind(text, onWaiting) {
-  let broken = 0;
   for (let i = 0; i < 8; i++) {
     const r = await askOnce(text);
     if (r.ok) { mind.status = "live"; paintMind(); return Object.assign(r.j, { source: "mind" }); }
-    // Server error or lost network: one retry after ~3 s, then say so honestly (never a stand-in reply).
-    if (r.broken && ++broken > 1) return { lost: true };
     if (!r.limited) { mind.status = "waking"; paintMind(); }
-    const ms = r.limited ? r.wait : Math.min(r.wait, 30000); onWaiting && onWaiting(ms, i, r.limited, r.broken);
+    const ms = r.limited ? r.wait : Math.min(r.wait, 30000); onWaiting && onWaiting(ms, i, r.limited);
     await wait(ms);
   }
   return null;
@@ -297,12 +297,11 @@ async function send(text) {
   busy = true; $("chatgo").disabled = true; sfx.tick(); quiet();
   push({ who: "me", text, t: Date.now() }); learn(text);
   const th = thinking();
-  const r = await askMind(text, (ms, i, limited, broken) => { th.classList.add("waiting"); let left = Math.round(ms / 1000);
-    const paint = () => { th.innerHTML = `<i></i><i></i><i></i> <span>${limited ? `She heard you. Her mind answers up to 8 messages a minute, so she'll reply in ${left}s…` : broken ? `Reconnecting in ${left}s…` : `Her mind is waking — reconnecting in ${left}s…`}</span>`; };
+  const r = await askMind(text, (ms, i, limited) => { th.classList.add("waiting"); let left = Math.round(ms / 1000);
+    const paint = () => { th.innerHTML = `<i></i><i></i><i></i> <span>${limited ? `She heard you. Her mind answers up to 8 messages a minute, so she'll reply in ${left}s…` : `Her mind is waking — reconnecting in ${left}s…`}</span>`; };
     paint(); const iv = setInterval(() => { left = Math.max(0, left - 1); paint(); if (!left || !th.isConnected) clearInterval(iv); }, 1000); });
   th.remove();
   if (!r) { sys("Her mind is still reconnecting. Your words are safe here — send again in a minute."); busy = false; $("chatgo").disabled = false; return; }
-  if (r.lost) { sys("I lost my connection for a moment, please try again."); busy = false; $("chatgo").disabled = false; return; }
   const reply = String(r.reply || "").trim();
   applyHome(r);
   gesture(r);
@@ -321,13 +320,8 @@ function applyHome(r) {
 }
 function paintNight(on) { $("nightBtn").setAttribute("aria-pressed", String(on)); $("nightBtn").textContent = on ? "Day" : "Night"; }
 function sys(text) { const el = document.createElement("div"); el.className = "msg sys"; el.textContent = text; $("log").appendChild(el); $("log").scrollTop = 1e9; }
-// Optional reply field from her mind: gesture = none | smile_warm | gesture_open_palm | gesture_reach (short names open_palm,
-// point and the old gesture_point also accepted). Missing field or "none" changes nothing.
-const GESTURE_CLIP = { none: "", smile_warm: "smile_warm", open_palm: "gesture_open_palm", point: "gesture_reach", gesture_open_palm: "gesture_open_palm", gesture_point: "gesture_reach", gesture_reach: "gesture_reach" };
 function gesture(r) {
   if (!ara3d) return; const a = r.home_action && r.home_action.action;
-  const g = typeof r.gesture === "string" && GESTURE_CLIP[r.gesture.trim().toLowerCase()];
-  if (g && body.dataset.mode === "3d" && r.decision !== "refuse") { ara3d.play(g); if (g === "smile_warm") { ara3d.setSmile(0.5); setTimeout(() => ara3d && ara3d.setSmile(0), 2200); } return; }
   if (r.decision === "refuse") ara3d.play("refuse");
   else if (a === "takeLight" || a === "setLight") ara3d.lightPulse();
   else if (r.decision === "keep_question") ara3d.play("offer");
