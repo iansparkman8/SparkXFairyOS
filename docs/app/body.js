@@ -13,7 +13,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const gltf = await new Promise((res, rej) => loader.load(url, res, (e) => { if (e.total) onProgress(e.loaded / e.total); }, rej));
   const root = gltf.scene; root.name = "ara_body_root"; const faces = []; // every body primitive that carries her face shapes
-  let face = null, head = null, neck = null, chest = null, jaw = null;
+  let face = null, head = null, neck = null, chest = null, jaw = null, spine = null;
   root.traverse((o) => {
     if (o.isMesh) {
       o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
@@ -24,7 +24,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
       }
       if (o.morphTargetDictionary && ("viseme_AA" in o.morphTargetDictionary || "viseme_aa" in o.morphTargetDictionary)) { face = o; faces.push(o); }
     }
-    if (o.isBone) { if (o.name === "head") head = o; else if (o.name === "neck") neck = o; else if (o.name === "chest") chest = o; else if (o.name === "jaw") jaw = o; }
+    if (o.isBone) { if (o.name === "head") head = o; else if (o.name === "neck") neck = o; else if (o.name === "chest") chest = o; else if (o.name === "jaw") jaw = o; else if (o.name === "spine") spine = o; }
   });
   root.updateMatrixWorld(true);
   // Textures & Materials drop-in: holographic gown, glitter skin/wings, voile sleeves, hair. Phone gets lighter sparkle.
@@ -110,6 +110,14 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const MAXED = ["mouthSmileLeft", "mouthSmileRight", "eyeSquintLeft", "eyeSquintRight", "eyeSquint"].filter((n) => n in MI).map((n) => MI[n]);
   const clipVals = faces.map((m) => new Float32Array(m.morphTargetInfluences.length));
   const writeAll = (i, v) => { for (const m of faces) m.morphTargetInfluences[i] = v; };
+  // Bones we turn on top of the clips (breath, look-at, jaw). Several clips hold them at a constant value (jaw in every
+  // clip, spine and neck in idle_float), and the mixer only writes a bone when its blended value changes, so those turns
+  // piled up frame after frame (jaw tear, head drift). Each frame, before the mixer, put them back: to the mixer's last
+  // output while an action plays, to the rest pose cached here at load when none does (gaps between clips).
+  const poseBones = [spine, chest, neck, head, jaw].filter(Boolean);
+  const restPose = poseBones.map((b) => [b.position.clone(), b.quaternion.clone(), b.scale.clone()]);
+  const mixPose = restPose.map(([p, q, s]) => [p.clone(), q.clone(), s.clone()]);
+  const anyAction = () => { for (const n in actions) { const a = actions[n]; if (a.isRunning() && a.getEffectiveWeight() > 0) return true; } return false; };
   let ext = null, extT = -1, level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
 
   const clock = new THREE.Clock();
@@ -118,8 +126,11 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     // The mixer only writes a face shape when the clips' blended value changes, so put back the clips' own last values
     // (not ours) before it runs; afterwards inf holds exactly what the clips say this frame.
     for (let k = 0; k < faces.length; k++) { const f = faces[k].morphTargetInfluences, c = clipVals[k]; for (let i = 0; i < c.length; i++) f[i] = c[i]; }
+    const pose = anyAction() ? mixPose : restPose;
+    for (let k = 0; k < poseBones.length; k++) { const b = poseBones[k], [p, q, sc] = pose[k]; b.position.copy(p); b.quaternion.copy(q); b.scale.copy(sc); }
     mixer.update(dt); // clips first; lip-sync and smile are written after, so the clip can't overwrite the mouth
     for (let k = 0; k < faces.length; k++) clipVals[k].set(faces[k].morphTargetInfluences);
+    for (let k = 0; k < poseBones.length; k++) { const b = poseBones[k], m = mixPose[k]; m[0].copy(b.position); m[1].copy(b.quaternion); m[2].copy(b.scale); }
     araMat.update(t);
     // breathing on top of every clip
     if (chest) chest.rotateX(Math.sin(t * 1.6) * 0.012);

@@ -1,8 +1,8 @@
 // Ara service worker: the app shell is cached at install so she opens offline;
 // her body (glTF) and films are cached the first time they load (on demand).
-const VERSION = "ara-v18-2026-11-29-chat-order";
+const VERSION = "ara-v19-2026-11-29-look-v3";
 const SHELL = [
-  "./", "./index.html", "./ara.css", "./ara.js", "./body.js", "./stage.js", "./sfx.js", "./config.js", "./ara-materials.js", "./look/ara-eyes.js",
+  "./", "./index.html", "./ara.css", "./ara.js", "./body.js", "./stage.js", "./sfx.js", "./config.js", "./ara-materials.js", "./look/ara-eyes.js", "./look/ara-look.js",
   "./lib/ears.js", "./lib/ears.css", "./lib/visitor-memory.js", "./manifest.webmanifest",
   "./icons/icon-180.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png",
   "./assets/Ara_CloseUp_Wink.jpg", "./assets/Ara_FullBody_Holographic.jpg", "./voice/first_line.m4a",

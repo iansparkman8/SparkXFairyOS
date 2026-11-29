@@ -1,7 +1,7 @@
 // Ara default eyes (Rapid R&D Lookdev, 2026-11-29). On by default, independent of ?look. Disable with ?eyes=off.
 // Binds eye_L / eye_R (fallback: any mesh or material whose name matches /eye/i, excluding lash/brow/lid/socket/hidden)
 // to a procedural blue-grey iris + clearcoat cornea (identity lock: blue-grey, never violet, never glowing white), and
-// dims the eye to lid tone from the eyeBlinkLeft/Right morphs. Also a hair safety net: Ara_Hair* materials ignore COLOR_0
+// dims the eye to lid tone from the eyeBlinkLeft/Right morphs. Also a hair safety net: Ara_Hair* materials (not Ara_Hair_Flower) ignore COLOR_0
 // (hair v2 stores strand data there, alpha ~0.1, which would discard most cards and leave her nearly bald).
 // Everything is guarded: missing meshes are skipped, nothing throws. revert() restores the original materials.
 import * as THREE from "three";
@@ -51,7 +51,7 @@ export function applyAraEyes(ara, opts = {}) {
     const root = ara && (ara.root || ara.scene || ara); if (!root || !root.traverse) return { ...report, revert() {} };
     // hair safety net
     root.traverse((o) => {
-      if (!o.isMesh || !/^Ara_Hair/.test(o.name || "")) return;
+      if (!o.isMesh || !/^Ara_Hair(?!_Flower)/.test(o.name || "")) return; // hair cards + scalp only: the flower accent keeps its colour
       for (const m of [].concat(o.material)) {
         if (!m) continue;
         if (m.vertexColors) { m.vertexColors = false; m.needsUpdate = true; report.hairVertexColorsOff.push(o.name); undo.push(() => { m.vertexColors = true; m.needsUpdate = true; }); }

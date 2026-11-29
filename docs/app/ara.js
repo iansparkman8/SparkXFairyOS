@@ -56,6 +56,15 @@ async function arriveHouse() {
     try { const { applyAraEyes } = await import("./look/ara-eyes.js"); window.__araEyes = applyAraEyes(ara3d); }
     catch (e) { console.warn("[eyes] default eyes failed, keeping GLB eyes", e); }
   }
+  // Rapid R&D look: v3 is the default 3D look (it re-binds the eyes with its own copy of the same blue-grey material).
+  // Overrides: ?look=v1|v2|v3|off [&tier=phone|desktop]. Any error falls back to the stage look.
+  const lookQ = qs.get("look") || "v3";
+  if (/^v[123]$/.test(lookQ)) {
+    try {
+      const { applyAraLook } = await import(lookQ === "v1" ? "./look/ara-look-v1.js" : "./look/ara-look.js");
+      window.__araLook = applyAraLook(house, ara3d, { tier: qs.get("tier") || "auto", preset: lookQ });
+    } catch (e) { console.warn("[look] failed, keeping stage look", e); }
+  }
   body.dataset.mode = "3d"; $("loader").classList.add("gone");
   setTimeout(() => { ara3d.play("smile"); ara3d.setSmile(0.7); setTimeout(() => ara3d.setSmile(0), 2200); }, 1200);
 }
