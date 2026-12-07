@@ -74,13 +74,13 @@ async function arriveHouse() {
     try { const { applyAraEyes } = await import("./look/ara-eyes.js"); window.__araEyes = applyAraEyes(ara3d); }
     catch (e) { console.warn("[eyes] default eyes failed, keeping GLB eyes", e); }
   }
-  // Rapid R&D look: v3 is the default 3D look (it re-binds the eyes with its own copy of the same blue-grey material).
-  // Overrides: ?look=v1|v2|v3|off [&tier=phone|desktop]. Any error falls back to the stage look.
-  const lookQ = qs.get("look") || "v3";
-  if (/^v[123]$/.test(lookQ)) {
+  // Rapid R&D look: v4 (crystal pass + cheap red floor under the warm key spot; ?floor=a|mirror for the reflection pass) is the default 3D look (v3 kept as ?look=v3).
+  // Overrides: ?look=v1|v2|v3|v4|off [&tier=phone|desktop] [&floor=a|b|c|mirror|off] [&parity=0]. Any error falls back to the stage look.
+  const lookQ = qs.get("look") || "v4";
+  if (/^v[1234]$/.test(lookQ)) {
     try {
       const { applyAraLook } = await import(lookQ === "v1" ? "./look/ara-look-v1.js" : "./look/ara-look.js");
-      window.__araLook = applyAraLook(house, ara3d, { tier: qs.get("tier") || "auto", preset: lookQ });
+      window.__araLook = applyAraLook(house, ara3d, { tier: qs.get("tier") || "auto", preset: lookQ, parity: qs.get("parity") !== "0" }); // ?parity=0: full look-dev materials
     } catch (e) { console.warn("[look] failed, keeping stage look", e); }
   }
   body.dataset.mode = "3d"; $("loader").classList.add("gone");
@@ -205,7 +205,7 @@ async function browserSpeak(text) {
     const u = new SpeechSynthesisUtterance(text);
     const vs = speechSynthesis.getVoices();
     const pref = vs.find((v) => /Samantha|Ava|Allison|Serena|Google UK English Female|Microsoft (Aria|Jenny|Sonia)|Female/i.test(v.name) && v.lang.startsWith(lang.slice(0, 2))) || vs.find((v) => v.lang.startsWith(lang.slice(0, 2)));
-    if (pref) u.voice = pref; u.rate = 0.98; u.pitch = 1.04;
+    const pr = voiceState.prosody; if (pref) u.voice = pref; u.rate = 0.98 * pros(pr, "rate"); u.pitch = Math.min(2, 1.04 * pros(pr, "pitch")); u.volume = Math.min(1, 0.85 + 0.15 * pros(pr, "energy"));
     let pulse = 0;
     u.onstart = () => { setSpeaking(true); pulse = setInterval(() => ara3d && ara3d.setLevel(0.25 + Math.random() * 0.55), 110); };
     u.onboundary = () => { if (ara3d) ara3d.setLevel(0.9); };
@@ -213,16 +213,18 @@ async function browserSpeak(text) {
     voiceState.utter = u; speechSynthesis.cancel(); speechSynthesis.speak(u);
   });
 }
-async function speak(text) {
+// Mind v2 prosody hints {rate, pitch, energy}: each 0.5-1.5, 1 = neutral. Clamped here; missing = neutral.
+const pros = (p, k) => { const v = p && Number(p[k]); return v >= 0.5 && v <= 1.5 ? v : 1; };
+async function speak(text, prosody) {
   if (!S.voice || !text) return;
-  stopVoice();
+  stopVoice(); voiceState.prosody = prosody || null;
   const clean = String(text).replace(/https?:\/\/\S+/g, "").slice(0, 600);
   if (clean.trim() === FIRST_LINE) return playFirstLine();
   if (S.engine === "ara") {
     const base = (S.voiceUrl || CFG.VOICE_URL || "").replace(/\/$/, "");
     const gen = voiceState.gen; let played = 0;
     const post = (path, txt, ms) => { const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), ms);
-      return fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: txt }), signal: ac.signal, credentials: "omit" })
+      return fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(voiceState.prosody ? { text: txt, prosody: voiceState.prosody } : { text: txt }), signal: ac.signal, credentials: "omit" })
         .finally(() => clearTimeout(tm)); };
     try {
       // 1) One streamed request per reply: the Space sends each clause as [4-byte length][WAV] the moment it is made,
@@ -286,12 +288,42 @@ function historyForWire() {
   return chat.filter((m) => m.who === "me" || m.who === "ara").slice(-12).map((m) => ({ role: m.who === "me" ? "user" : "ara", text: String(m.text).slice(0, 500) })).filter((m) => m.text.trim());
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Mind v2: her own memory notes, kept on THIS device only. The Space signs them; we store and send them back
+// unchanged. "Forget me" (or the forget path) returns an empty memory and we overwrite our copy.
+const MEM_KEY = "ara.mindmem.v2";
+function mindMem() { try { const m = JSON.parse(localStorage.getItem(MEM_KEY) || "null"); return m && m.v === 2 ? m : null; } catch (e) { return null; } }
+function saveMindMem(j) { try { if (j && j.memory && j.memory.v === 2) localStorage.setItem(MEM_KEY, JSON.stringify(j.memory)); } catch (e) {} }
+window.__araForgetMind = async () => { try { localStorage.removeItem(MEM_KEY); const u = (S.brainUrl || CFG.BRAIN_URL).replace(/\/api\/chat$/, "/api/memory/forget");
+  await fetch(u, { method: "POST", credentials: "omit" }); } catch (e) {} };
+// Mind v2 streaming: POST /api/chat/stream (SSE). The FIRST event is meta {decision, emotion, gesture, prosody} so the
+// body reacts as she starts speaking; delta events carry her words as the model writes them; done = full /api/chat JSON.
+async function askStream(text, onMeta, onDelta) {
+  if (CFG.BRAIN_STREAM === false || mind.noStream) return null;
+  const url = (S.brainUrl || CFG.BRAIN_URL).replace(/\/api\/chat$/, "/api/chat/stream");
+  const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 30000); let gotMeta = false;
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", signal: ac.signal,
+      body: JSON.stringify({ message: text.slice(0, 500), history: historyForWire(), lang, memory: mindMem() }) });
+    if (r.status === 404 || r.status === 405) { mind.noStream = true; return null; } // Space not on v2: classic path
+    if (r.status === 429) { const j = await r.json().catch(() => null); return { ok: false, limited: true, wait: (j && j.retryAfter ? Math.min(j.retryAfter, 60) : 20) * 1000 }; }
+    if (!r.ok || !r.body) return null; // 5xx: classic path below handles retries exactly as before
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", ev = "", done = null;
+    for (;;) { const { value, done: end } = await rd.read(); if (end) break; buf += dec.decode(value, { stream: true });
+      let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).replace(/\r$/, ""); buf = buf.slice(i + 1);
+        if (line.startsWith("event:")) ev = line.slice(6).trim();
+        else if (line.startsWith("data:")) { let d; try { d = JSON.parse(line.slice(5)); } catch (e) { continue; }
+          if (ev === "meta") { gotMeta = true; onMeta && onMeta(d); } else if (ev === "delta") onDelta && onDelta(d.text || "");
+          else if (ev === "done") done = d; else if (ev === "error") return gotMeta ? { ok: false, broken: true } : null; } } }
+    if (done && typeof done.reply === "string" && done.reply.trim()) return { ok: true, j: done };
+    return gotMeta ? { ok: false, broken: true } : null;
+  } catch (e) { return gotMeta ? { ok: false, broken: true } : null; } finally { clearTimeout(tm); }
+}
 async function askOnce(text) {
   const url = S.brainUrl || CFG.BRAIN_URL;
   const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 30000);
   try {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", signal: ac.signal,
-      body: JSON.stringify({ message: text.slice(0, 500), history: historyForWire(), lang }) });
+      body: JSON.stringify({ message: text.slice(0, 500), history: historyForWire(), lang, memory: mindMem() }) });
     const j = await r.json().catch(() => null);
     if (r.ok && j && typeof j.reply === "string" && j.reply.trim()) return { ok: true, j };
     // 429 = the Space's 8-messages-a-minute limit (she is awake, just pacing). Wait exactly what it asks, no more.
@@ -301,11 +333,11 @@ async function askOnce(text) {
   } catch (e) { return { ok: false, broken: true, wait: 3000 }; } finally { clearTimeout(tm); }
 }
 // Ask her mind; if it is waking or busy, say so plainly and keep retrying. Never invent a reply.
-async function askMind(text, onWaiting) {
+async function askMind(text, onWaiting, onMeta, onDelta) {
   let broken = 0;
   for (let i = 0; i < 8; i++) {
-    const r = await askOnce(text);
-    if (r.ok) { mind.status = "live"; paintMind(); return Object.assign(r.j, { source: "mind" }); }
+    const r = (i === 0 && (await askStream(text, onMeta, onDelta))) || await askOnce(text);
+    if (r.ok) { mind.status = "live"; paintMind(); saveMindMem(r.j); return Object.assign(r.j, { source: "mind" }); }
     // Server error or lost network: one retry after ~3 s, then say so honestly (never a stand-in reply).
     if (r.broken && ++broken > 1) return { lost: true };
     if (!r.limited) { mind.status = "waking"; paintMind(); }
@@ -352,19 +384,21 @@ async function send(text) {
   if (!greetCtl.signal.aborted) greetCtl.abort();
   busy = true; $("chatgo").setAttribute("aria-busy", "true"); sfx.tick(); quiet();
   push({ who: "me", text, t: Date.now() }); learn(text);
-  const th = thinking();
+  const th = thinking(); let live = null, gestured = false;
+  const onMeta = (m) => { gesture(m); gestured = true; voiceState.prosody = m.prosody; };
+  const onDelta = (t) => { if (!live) { th.remove(); live = bubble({ who: "ara", text: "" }); } live.textContent += t; $("log").scrollTop = 1e9; };
   const r = await askMind(text, (ms, i, limited, broken) => { th.classList.add("waiting"); let left = Math.round(ms / 1000);
     const paint = () => { th.innerHTML = `<i></i><i></i><i></i> <span>${limited ? `She heard you. Her mind answers up to 8 messages a minute, so she'll reply in ${left}s…` : broken ? `Reconnecting in ${left}s…` : `Her mind is waking — reconnecting in ${left}s…`}</span>`; };
-    paint(); const iv = setInterval(() => { left = Math.max(0, left - 1); paint(); if (!left || !th.isConnected) clearInterval(iv); }, 1000); });
-  th.remove();
+    paint(); const iv = setInterval(() => { left = Math.max(0, left - 1); paint(); if (!left || !th.isConnected) clearInterval(iv); }, 1000); }, onMeta, onDelta);
+  th.remove(); if (live) live.remove(); // the done event's reply is authoritative; push() re-adds it as a normal bubble
   if (!r) { sys("Her mind is still reconnecting. Your words are safe here — send again in a minute."); releaseSend(); return; }
   if (r.lost) { sys("I lost my connection for a moment, please try again."); releaseSend(); return; }
   const reply = String(r.reply || "").trim();
   applyHome(r);
-  gesture(r);
+  if (!gestured) gesture(r);
   push({ who: "ara", text: reply, t: Date.now(), source: "mind" });
   if (r.decision === "refuse") sfx.hush(); else sfx.chime();
-  speak(reply);
+  speak(reply, r.prosody);
   releaseSend();
 }
 function applyHome(r) {

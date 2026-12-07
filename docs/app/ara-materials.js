@@ -119,7 +119,7 @@ export async function upgradeAraMaterials(root, { base = "./tex/", phone = false
           iridescence: phone ? 0 : 0.8, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 520], // sleeve iridescence desktop-only
           roughness: 0.3, sheen: 0.9, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xeef0ff),
           alphaMap: phone ? null : voileA, normalMap: voileN, normalScale: new THREE.Vector2(0.8, 0.8), // gathered voile folds + weave
-          transparent: true, opacity: phone ? 0.5 : 0.75, // phone: flat 50% veil so the arms stay covered on small screens color: new THREE.Color(0xdcdcf4), depthWrite: false, side: THREE.DoubleSide,
+          transparent: true, opacity: phone ? 0.38 : 0.75, color: new THREE.Color(0xdcdcf4), depthWrite: false, side: THREE.DoubleSide, // phone: lighter veil so the arms read through (sheer-sleeve lock)
           emissive: new THREE.Color(0x000000),
         }); patch(p, { sparkle, rep: 18, strength: phone ? 0.5 : 0.9 }); break;
         case "M_wing": p = toPhysical(m, {

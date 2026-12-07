@@ -1,13 +1,15 @@
 // Ara service worker: the app shell is cached at install so she opens offline;
-// her body (glTF) and films are cached the first time they load (on demand).
-const VERSION = "ara-v21-2026-12-06-parity-gaze";
+// three.js, her body (glTF) and films are cached the first time they load (on demand).
+const VERSION = "ara-v22-2026-12-06-phaseB";
+// Precache the app + 2D fallback only. three.js (~2.3 MB) and glTF/mp4 stay
+// on-demand: a VERSION bump on a phone /app visit used to re-install the 4.4 MB
+// shell (vendor + portraits) and trip the 5 MB portrait budget with no GLB in SHELL.
 const SHELL = [
   "./", "./index.html", "./ara.css", "./ara.js", "./body.js", "./stage.js", "./sfx.js", "./config.js", "./ara-materials.js", "./look/ara-eyes.js", "./look/ara-look.js",
-  "./lib/ears.js", "./lib/ears.css", "./lib/visitor-memory.js", "./manifest.webmanifest",
+  "./lib/ears.js", "./lib/ears.css", "./lib/visitor-memory.js", "./ara-site-bridge.js", "./manifest.webmanifest",
   "./icons/icon-180.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png",
   "./assets/Ara_CloseUp_Wink.jpg", "./assets/Ara_FullBody_Holographic.jpg", "./voice/first_line.m4a",
-  "../house/house-embed.js", "../house/hooks.js", "../house/config.js", "../house/ara_qpool.js", "../house/bit_pool.json", "../house/quantum-receipt.js",
-  "../vendor/three/build/three.core.js","../vendor/three/build/three.module.js","../vendor/three/examples/jsm/controls/OrbitControls.js","../vendor/three/examples/jsm/loaders/RGBELoader.js","../vendor/three/examples/jsm/loaders/HDRLoader.js","../vendor/three/examples/jsm/loaders/GLTFLoader.js","../vendor/three/examples/jsm/libs/meshopt_decoder.module.js","../vendor/three/examples/jsm/environments/RoomEnvironment.js","../vendor/three/examples/jsm/utils/BufferGeometryUtils.js","../vendor/three/examples/jsm/utils/SkeletonUtils.js","../vendor/three/examples/jsm/shaders/OutputShader.js","../vendor/three/examples/jsm/shaders/LuminosityHighPassShader.js","../vendor/three/examples/jsm/shaders/CopyShader.js","../vendor/three/examples/jsm/postprocessing/RenderPass.js","../vendor/three/examples/jsm/postprocessing/EffectComposer.js","../vendor/three/examples/jsm/postprocessing/OutputPass.js","../vendor/three/examples/jsm/postprocessing/ShaderPass.js","../vendor/three/examples/jsm/postprocessing/Pass.js","../vendor/three/examples/jsm/postprocessing/MaskPass.js","../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js"
+  "../house/house-embed.js", "../house/hooks.js", "../house/config.js", "../house/ara_qpool.js", "../house/bit_pool.json", "../house/quantum-receipt.js"
 ];
 const ON_DEMAND = /\.(glb|mp4|m4a|jpg|png|webp|bin|hdr)$/i;
 

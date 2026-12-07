@@ -16,7 +16,8 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 // Poly Haven "Dikhololo Night" HDRI (CC0). Both optional: if they fail to load the procedural sky/env stays.
 const ENV_BASE = new URL("./env/", import.meta.url).href;
 
-export const LOOK_VERSION = "v3"; // module rev 3: presets v2 (default tuning) and v3 (PRESETS.v3); ?look=v1 loads ara-look-v1.js
+export const LOOK_VERSION = "v4rf"; // module rev 5: presets v2 (default tuning), v3, v4 (= v3 + crystal pass + red floor under the warm key spot); ?look=v1 loads ara-look-v1.js
+// ?floor=a|b|c|off overrides the v4 floor variant (look-dev / A-B only).
 // ---- tuning (all values documented in README) ----
 export const TUNING = {
   toneMapping: "agx", exposure: 1.2,
@@ -52,22 +53,22 @@ const time = { value: 0 }; const resScale = { value: 1 }; // sprite sizes are au
 const DBG = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('lookdebug')) || '';
 let WRITE_MASK = /alphamask/.test(DBG); // alpha-mask bloom: experimental, OFF (broke B2 renders in headless). Default = soft-cap selective bloom
 // ---- glitter / subsurface shader patch (onBeforeCompile, chains any earlier patch) ----
-function glitterPatch(mat, { glitter = 1, density = 900, tint = 0xffffff, warm = null, warmAmt = 0, rim = 0, rimColor = 0xc8c0ff, bloomBase = 0, cap = 0 }) {
+function glitterPatch(mat, { glitter = 1, density = 900, tint = 0xffffff, warm = null, warmAmt = 0, rim = 0, rimColor = 0xc8c0ff, bloomBase = 0, cap = 0, edge = 0, edgeColor = 0x7c7cff }) {
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => "";
-  const key = `aralook|${WRITE_MASK}|${glitter}|${density}|${!!warm}|${rim}|${bloomBase}|${mat.transparent}|${cap}`;
+  const key = `aralook|${WRITE_MASK}|${glitter}|${density}|${!!warm}|${rim}|${bloomBase}|${mat.transparent}|${cap}|${edge > 0}`;
   mat.customProgramCacheKey = () => prevKey() + key;
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(mat, sh, r);
     Object.assign(sh.uniforms, { uLookTime: time, uGlit: { value: glitter }, uGlitDen: { value: density },
       uGlitTint: { value: new THREE.Color(tint) }, uWarm: { value: new THREE.Color(warm || 0) }, uWarmAmt: { value: warmAmt },
-      uRim: { value: rim }, uRimCol: { value: new THREE.Color(rimColor) }, uBloomBase: { value: bloomBase }, uCap: { value: cap } });
+      uRim: { value: rim }, uRimCol: { value: new THREE.Color(rimColor) }, uBloomBase: { value: bloomBase }, uCap: { value: cap }, uEdge: { value: edge }, uEdgeCol: { value: new THREE.Color(edgeColor) } });
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vLookRest;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLookRest = position;");
     sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
 varying vec3 vLookRest; uniform float uLookTime, uGlit, uGlitDen, uWarmAmt, uRim; uniform vec3 uGlitTint, uWarm, uRimCol;
 float lkH(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 vec3 lkH3(vec3 p){ return vec3(lkH(p), lkH(p + 17.31), lkH(p + 41.7)); }
-uniform float uBloomBase, uCap; float lkMask = 0.0; vec3 lkGlit = vec3(0.0);`)
+uniform float uBloomBase, uCap, uEdge; uniform vec3 uEdgeCol; float lkMask = 0.0; vec3 lkGlit = vec3(0.0);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 { vec3 V = normalize(vViewPosition); float ndv = clamp(dot(normal, V), 0.0, 1.0);
   // glitter: one random flake per cell in rest-pose space; a flake flashes when its random normal faces the viewer
@@ -87,15 +88,35 @@ uniform float uBloomBase, uCap; float lkMask = 0.0; vec3 lkGlit = vec3(0.0);`)
   totalEmissiveRadiance += uWarm * uWarmAmt * pow(ndv, 1.5) * diffuseColor.rgb;
   // fresnel rim (wings / gown edges catch the cosmic light)
   totalEmissiveRadiance += uRimCol * uRim * pow(1.0 - ndv, 3.0);
+  ${edge > 0 ? `// v4 wings: glow where the alpha cut-out changes fast (outline + vein edges); the glow edge is made a bit more opaque
+  float lkEdge = smoothstep(0.08, 0.6, fwidth(diffuseColor.a) * 4.0);
+  totalEmissiveRadiance += uEdgeCol * uEdge * lkEdge; diffuseColor.a = max(diffuseColor.a, lkEdge * 0.45 * step(0.02, diffuseColor.a));` : ""}
 }`).replace("#include <dithering_fragment>", `#include <dithering_fragment>
   // firefly guard: no NaN / runaway specular pixel may reach the bloom (keeps the halo soft, never a blow-out)
   gl_FragColor.rgb = clamp(gl_FragColor.rgb, 0.0, 4.0); if (any(isnan(gl_FragColor.rgb))) gl_FragColor.rgb = vec3(0.0);
   // selective bloom by soft cap: lit skin/hair asymptotically approach uCap (< bloom threshold), so they can never bloom;
   // the glitter flakes are added on top and are the only part that crosses the threshold
-  if (uCap > 0.0) gl_FragColor.rgb = min(uCap * (1.0 - exp(-gl_FragColor.rgb / uCap)) + lkGlit, vec3(uCap * 1.3)); // single glitter flakes can't spike past ~1.3x the skin cap (face max < .95)
+  if (uCap > 0.0) gl_FragColor.rgb = min(uCap * (1.0 - exp(-gl_FragColor.rgb / uCap)) + lkGlit, vec3(min(uCap, 0.95))); // hard peak .95 so a flake can't blow the face
   ${mat.transparent || !WRITE_MASK ? '' : 'gl_FragColor.a = max(lkMask, uBloomBase); // selective-bloom mask (alpha): skin = glitter only'}`);
   };
   mat.needsUpdate = true;
+}
+
+// Clamp a material's final shader output (display-referred if the shader already tone-mapped) so a sparkle flake
+// on skin or hair can't push face max over .95. Chains any earlier onBeforeCompile (ara-materials sparkle included).
+function capMaterialPeak(mat, peak = 0.95) {
+  if (!mat || mat.userData.araLookPeak) return mat;
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey.bind(mat) : () => "";
+  mat.userData.araLookPeak = peak;
+  mat.customProgramCacheKey = () => prevKey() + `|araPeak${peak}`;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(mat, sh, r);
+    if (!sh.fragmentShader.includes("araLookPeak"))
+      sh.fragmentShader = sh.fragmentShader.replace("#include <dithering_fragment>",
+        `#include <dithering_fragment>\n// araLookPeak\ngl_FragColor.rgb = min(gl_FragColor.rgb, vec3(${peak.toFixed(3)}));`);
+  };
+  mat.needsUpdate = true;
+  return mat;
 }
 
 function toPhysical(m, extra) {
@@ -112,7 +133,7 @@ function upgradeMaterial(m, phone, T) {
       sheen: phone ? 0 : T.skin.sheen, sheenRoughness: 0.55, sheenColor: new THREE.Color(T.skin.sheenColor),
       specularIntensity: 0.32, specularColor: new THREE.Color(0xf6f2ff), clearcoat: 0, clearcoatRoughness: 0.4,
       emissive: new THREE.Color(0x000000), envMapIntensity: 0.7 });
-    glitterPatch(p, { glitter: T.skin.glitter * (phone ? 0.8 : 1), density: T.skin.glitterDensity, tint: T.skin.glitterTint, warm: T.skin.warm, warmAmt: T.skin.warmAmt, cap: T.bloom.threshold * T.bloom.skinCap });
+    glitterPatch(p, { glitter: T.skin.glitter * (phone ? 0.8 : 1), density: T.skin.glitterDensity, tint: T.skin.glitterTint, warm: T.skin.warm, warmAmt: T.skin.warmAmt, rim: T.skin.rim || 0, rimColor: T.skin.rimColor ?? 0x8a86ff, cap: T.bloom.threshold * T.bloom.skinCap });
     return p;
   }
   if (MAT_NAMES.gown.test(n)) {
@@ -121,7 +142,7 @@ function upgradeMaterial(m, phone, T) {
       clearcoat: phone ? 0 : 0.2, clearcoatRoughness: 0.3, sheen: phone ? 0 : 0.5, sheenRoughness: 0.3, sheenColor: new THREE.Color(0xd9dcff),
       color: (m.color ? m.color.clone() : new THREE.Color(1, 1, 1)).multiply(new THREE.Color(T.gown.tint ?? 0xc9cde6)),
       emissive: new THREE.Color(T.gown.glowColor ?? 0xb7b8ff), emissiveMap: m.map || null, emissiveIntensity: T.gown.glow });
-    glitterPatch(p, { glitter: T.gown.glitter, density: T.gown.density ?? 260, tint: 0xeef0ff, rim: T.gown.rim ?? 0.3, rimColor: T.gown.rimColor ?? 0xb9b0ff, bloomBase: phone ? T.bloom.phoneGownMask : T.bloom.gownMask });
+    glitterPatch(p, { glitter: T.gown.glitter, density: T.gown.density ?? 260, tint: T.gown.glitterTint ?? 0xeef0ff, rim: T.gown.rim ?? 0.3, rimColor: T.gown.rimColor ?? 0xb9b0ff, bloomBase: phone ? T.bloom.phoneGownMask : T.bloom.gownMask });
     return p;
   }
   if (MAT_NAMES.sheer.test(n)) {
@@ -134,10 +155,10 @@ function upgradeMaterial(m, phone, T) {
   }
   if (MAT_NAMES.wing.test(n)) {
     const p = toPhysical(m, { emissive: new THREE.Color(T.wing.glowColor ?? 0xd8dcff), emissiveMap: m.map || null, emissiveIntensity: T.wing.glow,
-      iridescence: 1.0, iridescenceIOR: 1.35, iridescenceThicknessRange: [240, 720], roughness: 0.35, metalness: 0.0, specularIntensity: 0.2,
+      iridescence: 1.0, iridescenceIOR: 1.35, iridescenceThicknessRange: T.wing.thick || [240, 720], roughness: 0.35, metalness: 0.0, specularIntensity: 0.2,
       color: (m.color ? m.color.clone() : new THREE.Color(1, 1, 1)).multiply(new THREE.Color(T.wing.tint ?? 0xb8bde0)),
       transparent: true, opacity: Math.min(m.opacity ?? 1, T.wing.opacity), depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.4 });
-    glitterPatch(p, { glitter: T.wing.glitter, density: 220, tint: 0xeef4ff, rim: T.wing.rim ?? 0.6, rimColor: T.wing.rimColor ?? 0x9fb2ff });
+    glitterPatch(p, { glitter: T.wing.glitter, density: T.wing.density ?? 220, tint: 0xeef4ff, rim: T.wing.rim ?? 0.6, rimColor: T.wing.rimColor ?? 0x9fb2ff, edge: phone ? (T.wing.edge || 0) * 0.8 : (T.wing.edge || 0), edgeColor: T.wing.edgeColor ?? 0x7c7cff });
     return p;
   }
   if (MAT_NAMES.accent.test(n)) { // crystal hair ornament (the art's tiara flower): iridescent, sparkly, faint glow
@@ -243,14 +264,20 @@ function dotTex(size = 64) {
 }
 // twinkling point sprites (stars + glitter trails share one shader; one draw call each)
 function sparkleMaterial(map, sizeScale) {
+  // uPeak caps a single sprite after the disc falloff so a near-camera glint can't blow the face past .95
+  // (bloom can still lift background stars). uHead / uHeadR fade points in front of the head.
   return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime: time, uMap: { value: map }, uScale: { value: sizeScale }, uRes: resScale },
-    vertexShader: `attribute vec3 color; attribute vec2 seed; varying vec3 vC; varying float vA; uniform float uTime, uScale, uRes;
+    uniforms: { uTime: time, uMap: { value: map }, uScale: { value: sizeScale }, uRes: resScale, uPeak: { value: 0.85 },
+      uHead: { value: new THREE.Vector3(0, 1.5, 0) }, uHeadR: { value: 0.22 } },
+    vertexShader: `attribute vec3 color; attribute vec2 seed; varying vec3 vC; varying float vA; uniform float uTime, uScale, uRes, uHeadR; uniform vec3 uHead;
       void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
         float tw = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(uTime * (0.8 + seed.y * 2.6) + seed.x * 6.2831), 2.0);
+        vec3 d = position - uHead; float face = smoothstep(uHeadR, uHeadR * 2.2, length(d.xz)) * step(abs(d.y), uHeadR * 1.6);
+        // in a column in front of / on the face, kill the sprite so it can't land on the chin or brow
+        if (d.z > -0.15 && length(d.xz) < uHeadR * 1.8 && abs(d.y) < uHeadR * 1.8) tw = 0.0;
         vC = color * tw; vA = tw; gl_PointSize = clamp(seed.y * uScale * 300.0 * uRes / -mv.z, 1.0, 64.0); }`,
-    fragmentShader: `uniform sampler2D uMap; varying vec3 vC; varying float vA;
-      void main(){ vec4 t = texture2D(uMap, gl_PointCoord); gl_FragColor = vec4(vC * t.rgb * t.a, t.a * vA); }` });
+    fragmentShader: `uniform sampler2D uMap; uniform float uPeak; varying vec3 vC; varying float vA;
+      void main(){ vec4 t = texture2D(uMap, gl_PointCoord); vec3 c = min(vC * t.rgb * t.a, vec3(uPeak)); gl_FragColor = vec4(c, t.a * vA); }` });
 }
 function points(pos, col, seed, mat) {
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -298,7 +325,7 @@ function makeRibbons(n, H) { // the art's long flowing glitter ribbons: 8 S-curv
   }
   return [pos, col, seed];
 }
-function makeOrbs(meshes, root, n) { // glowing orbs sitting on the wings (sampled wing vertices, in her root space)
+function makeOrbs(meshes, root, n, cols = [0xcfe0ff, 0xcfe0ff, 0xd8c8ff], bright = [1.4, 1.6]) { // glowing orbs sitting on the wings (sampled wing vertices, in her root space)
   const pts = [], v = new THREE.Vector3(); root.updateMatrixWorld(true);
   for (let i = 0; i < n * 4 && pts.length < n && meshes.length; i++) {
     const m = meshes[i % meshes.length], cnt = m.geometry.attributes.position.count, idx = (Math.random() * cnt) | 0;
@@ -306,18 +333,49 @@ function makeOrbs(meshes, root, n) { // glowing orbs sitting on the wings (sampl
     if (pts.every((p) => p.distanceTo(v) > 0.09)) pts.push(v.clone());
   }
   const k = pts.length, pos = new Float32Array(k * 3), col = new Float32Array(k * 3), seed = new Float32Array(k * 2);
-  pts.forEach((p, i) => { pos.set([p.x, p.y, p.z + 0.01], i * 3); const b = 1.4 + Math.random() * 1.6, c = i % 3 ? new THREE.Color(0xcfe0ff) : new THREE.Color(0xd8c8ff);
+  pts.forEach((p, i) => { pos.set([p.x, p.y, p.z + 0.01], i * 3); const b = bright[0] + Math.random() * bright[1], c = new THREE.Color(cols[i % cols.length]);
     col.set([c.r * b, c.g * b, c.b * b], i * 3); seed.set([Math.random(), 0.45 + Math.random() * 0.55], i * 2); });
   return [pos, col, seed];
 }
-function makeBokeh(n, H, front = 0) { // large soft violet orbs, out of focus; a share sits in the foreground (never over her face)
+// v4: small sparkle nodes along the wing veins. Samples wing vertices and, when the wing has a readable colour/emissive map,
+// keeps only those whose UV lands on a bright (vein) texel. Mesh-agnostic: no attribute list assumed beyond position (+uv if any).
+function makeVeinNodes(meshes, root, n, cols = [0xe8f0ff, 0xb8c8ff, 0xc8b0ff]) {
+  const pts = [], v = new THREE.Vector3(); root.updateMatrixWorld(true);
+  const lum = new Map(); // mesh -> sampler(u, v) -> 0..1, or null
+  for (const m of meshes) {
+    let f = null;
+    try { const mat = [].concat(m.material).find((x) => x && (x.emissiveMap || x.map)); const img = mat && (mat.emissiveMap || mat.map).image;
+      if (img && (img.width || img.videoWidth) && typeof document !== "undefined") { const S = 256, c = document.createElement("canvas"); c.width = c.height = S;
+        const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, S, S); const d = g.getImageData(0, 0, S, S).data;
+        const tex = mat.emissiveMap || mat.map, q = new THREE.Vector2(); tex.updateMatrix();
+        let hasA = false; for (let k = 3; k < d.length; k += 4 * 97) if (d[k] < 250) { hasA = true; break; }
+        f = (u, w) => { q.set(u, w); tex.transformUv(q); const x = Math.min(S - 1, Math.max(0, (q.x * S) | 0)), y = Math.min(S - 1, Math.max(0, (q.y * S) | 0)), k = (y * S + x) * 4;
+          return hasA ? d[k + 3] / 255 : (d[k] * 0.2126 + d[k + 1] * 0.7152 + d[k + 2] * 0.0722) / 255; }; } } catch (e) { f = null; }
+    lum.set(m, f);
+  }
+  const tv = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], P = (m, i, o) => { m.getVertexPosition(i, o); if (m.isSkinnedMesh) m.applyBoneTransform(i, o); return o; };
+  for (let i = 0; i < n * 30 && pts.length < n && meshes.length; i++) { // random point on a random triangle (works for any tessellation)
+    const m = meshes[i % meshes.length], g = m.geometry, ix = g.index, triN = ix ? ix.count / 3 : g.attributes.position.count / 3, t = (Math.random() * triN) | 0;
+    const id = [0, 1, 2].map((c) => (ix ? ix.getX(t * 3 + c) : t * 3 + c)); let r1 = Math.random(), r2 = Math.random(); if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
+    const w = [1 - r1 - r2, r1, r2], f = lum.get(m), uv = g.attributes.uv;
+    if (f && uv) { const u = w[0] * uv.getX(id[0]) + w[1] * uv.getX(id[1]) + w[2] * uv.getX(id[2]), vv = w[0] * uv.getY(id[0]) + w[1] * uv.getY(id[1]) + w[2] * uv.getY(id[2]);
+      if (f(u, vv) < 0.85) continue; } // veins = the most opaque texels
+    v.set(0, 0, 0); for (let c = 0; c < 3; c++) v.addScaledVector(P(m, id[c], tv[c]), w[c]);
+    m.localToWorld(v); root.worldToLocal(v); pts.push(v.clone());
+  }
+  const k = pts.length, pos = new Float32Array(k * 3), col = new Float32Array(k * 3), seed = new Float32Array(k * 2);
+  pts.forEach((p, i) => { pos.set([p.x, p.y, p.z + 0.004], i * 3); const b = 2.4 + Math.pow(Math.random(), 3) * 4.0, c = new THREE.Color(cols[i % cols.length]);
+    col.set([c.r * b, c.g * b, c.b * b], i * 3); seed.set([Math.random(), 0.08 + Math.pow(Math.random(), 4) * 0.35], i * 2); });
+  return [pos, col, seed];
+}
+function makeBokeh(n, H, front = 0, o = {}) { // large soft violet orbs, out of focus; a share sits in the foreground (never over her face)
   const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), seed = new Float32Array(n * 2);
   for (let i = 0; i < n; i++) {
     const side = i % 2 ? 1 : -1, fg = Math.random() < front;
     if (fg) pos.set([side * (0.35 + Math.random() * 0.6), H * (0.0 + Math.random() * 0.55), 0.6 + Math.random() * 0.8], i * 3);
     else pos.set([side * (0.7 + Math.random() * 1.6), H * (0.05 + Math.random() * 1.1), -0.8 - Math.random() * 2.5], i * 3);
-    const c = new THREE.Color().setHSL(0.70 + Math.random() * 0.08, 0.6, 0.62), b = 0.18 + Math.random() * 0.25;
-    col.set([c.r * b, c.g * b, c.b * b], i * 3); seed.set([Math.random(), 0.6 + Math.random() * 0.9], i * 2);
+    const c = new THREE.Color().setHSL((o.hue ?? 0.70) + Math.random() * 0.08, o.sat ?? 0.6, o.light ?? 0.62), b = (o.bright ?? 0.18) + Math.random() * (o.brightVar ?? 0.25);
+    col.set([c.r * b, c.g * b, c.b * b], i * 3); seed.set([Math.random(), (o.size ?? 0.6) + Math.random() * (o.sizeVar ?? 0.9)], i * 2);
   }
   return [pos, col, seed];
 }
@@ -378,6 +436,115 @@ export const PRESETS = {
   },
 };
 
+// "v4" = v3 + crystal pass (lead notes vs the art, 05:38): smaller/cooler/fewer bokeh and orbs; stronger pink/violet in the gown's
+// thin film; translucent wings with blue-violet fresnel edges and sparkle nodes on the veins (bloom layer); finer, denser
+// crystal glitter on gown and skin (each skin flake still capped, face max < .95); faint blue-violet rim on her skin silhouette.
+PRESETS.v4 = deepMerge(deepMerge({}, PRESETS.v3), {
+  exposure: 1.5, grade: { sat: 0.98 },
+  envPanels: [[0xeef4ff, 7], [0x4fd8ff, 4.5], [0xa070ff, 8.5], [0x40f0ff, 2.5], [0xff7fd0, 7.5]], // less cyan, more violet + pink
+  skin: { glitter: 2.6, glitterDensity: 1400, glitterTint: 0xeef4ff, rim: 0.22, rimColor: 0x8a86ff },
+  gown: { thick: [260, 760], tint: 0xd2caf6, glowColor: 0xc0b0ff, glitter: 5.2, density: 560, glitterTint: 0xf2eeff, rim: 0.7, rimColor: 0x9a8cff },
+  wing: { opacity: 0.38, glow: 0.55, glowColor: 0xd6dcff, tint: 0x9eaae6, rim: 1.2, rimColor: 0x7c7cff, edge: 1.1, edgeColor: 0x7a78ff, glitter: 2.8, density: 300, thick: [260, 620] },
+  bokeh: { count: 18, phoneCount: 9, front: 0.2, scale: 0.055, hue: 0.66, sat: 0.85, light: 0.55, bright: 0.10, brightVar: 0.14, size: 0.35, sizeVar: 0.5 },
+  orbs: { count: 12, phoneCount: 8, scale: 0.2, colors: [0x9fb4ff, 0xb59cff, 0xc8d4ff], bright: [1.1, 1.0] },
+  veinNodes: { count: 520, phoneCount: 200, scale: 0.3, colors: [0xe8f0ff, 0xb8c8ff, 0xc8b0ff] },
+  floor: { variant: "b" }, hemi: { ground: 0x12050a },                      // red floor default = cheap gloss (no mirror); ?floor=a|mirror for the reflection pass; hemi ground: faint deep red only
+});
+
+
+// ---- red floor (v4): dark deep-red lacquer disc under the warm key spot, radial falloff into the starfield ----
+// One custom ShaderMaterial; the warm spot pool is computed IN the floor shader (no scene light, so it can't warm her).
+// Default is cheap (no mirror) on desktop and phone. ?floor=a / ?floor=mirror opts into a half-res planar reflection
+// (desktop only): one render of her (layer 3) + sky per frame, 5-tap blurred, tinted red and faded by fresnel.
+// The floor never joins the bloom layer
+// (stage v2 renders it black in the bloom pass) and its output is capped (cap) below the bloom threshold anyway.
+export const FLOOR_VARIANTS = {
+  // b (default): gloss look, no reflection pass on desktop or phone (cheap; still a deep red pool under the warm spot)
+  b: { radius: 1.5, albedo: 0x4a0812, amb: 0.03, spot: 0xffd2b0, spotI: 2.1, cone: [0.26, 0.08], spec: 0.45, shin: 60, refl: 0, reflTint: 0xff7080, reflRes: 0.5, blur: 1.6, cap: 0.55, bounce: 0 },
+  // a / mirror: same pool, plus the half-res planar reflection (desktop only; opt-in via ?floor=a or ?floor=mirror)
+  a: { radius: 1.5, albedo: 0x4a0812, amb: 0.03, spot: 0xffd2b0, spotI: 2.1, cone: [0.26, 0.08], spec: 0.45, shin: 60, refl: 0.5, reflTint: 0xff7080, reflRes: 0.5, blur: 1.6, cap: 0.55, bounce: 0 },
+  // c: leftover lacquer look, still cheap (no mirror, no bounce) — kept for A/B
+  c: { radius: 1.7, albedo: 0x2a040b, amb: 0.008, spot: 0xffcca8, spotI: 1.0, cone: [0.2, 0.07], spec: 0.7, shin: 120, refl: 0, reflTint: 0xff8a95, reflRes: 0.5, blur: 1.2, cap: 0.6, bounce: 0 },
+};
+FLOOR_VARIANTS.mirror = FLOOR_VARIANTS.a;
+const FloorShader = {
+  vertexShader: `uniform mat4 uTexMat; varying vec3 vW; varying vec4 vUvR;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vUvR = uTexMat * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform vec3 uAlb, uSpotPos, uSpotTgt, uSpotCol, uC, uReflTint; uniform vec2 uCone; uniform float uAmb, uR, uSpec, uShin, uRefl, uCap, uBlur;
+uniform sampler2D tRefl; uniform vec2 uTexel; varying vec3 vW; varying vec4 vUvR;
+void main() {
+  float r = length(vW.xz - uC.xz) / uR; if (r > 1.0) discard;
+  float fall = pow(1.0 - smoothstep(0.1, 1.0, r), 1.7);
+  vec3 L = uSpotPos - vW; float dist = length(L); L /= dist;
+  float cone = smoothstep(uCone.x, uCone.y, dot(-L, normalize(uSpotTgt - uSpotPos)));
+  vec3 V = normalize(cameraPosition - vW); vec3 Hh = normalize(L + V);
+  float fres = 0.04 + 0.96 * pow(1.0 - clamp(V.y, 0.0, 1.0), 5.0);
+  vec3 col = uAlb * (uAmb + uSpotCol * cone * L.y);
+  col += uSpotCol * uAlb * 2.0 * cone * uSpec * pow(max(Hh.y, 0.0), uShin);      // tinted gloss lobe (red lacquer, not white)
+  col += uAlb * uSpec * 0.25 * fres * (0.3 + cone);                                // grazing sheen so the rim of the disc reads as glossy
+#ifdef FLOOR_REFL
+  vec2 uv = vUvR.xy / vUvR.w; vec2 o = uTexel * uBlur;
+  vec3 rf = texture2D(tRefl, uv).rgb * 0.4 + (texture2D(tRefl, uv + vec2(o.x, o.y)).rgb + texture2D(tRefl, uv + vec2(-o.x, o.y)).rgb
+          + texture2D(tRefl, uv + vec2(o.x, -o.y)).rgb + texture2D(tRefl, uv - o).rgb) * 0.15;
+  col += min(rf, vec3(1.2)) * uReflTint * uRefl * mix(0.35, 1.0, fres) * (0.55 + 0.45 * cone);
+#endif
+  gl_FragColor = vec4(min(col, vec3(uCap)), fall);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}` };
+function makeFloor(renderer, scene, camera, root, H, F, phone, existing = null) { // existing = the stage's own ara_red_floor mesh: we only swap its material (no second disc)
+  const g = new THREE.Group(); g.name = "ara_look_floor"; g.userData.araLook = true;
+  root.updateMatrixWorld(true); const base = new THREE.Vector3().setFromMatrixPosition(root.matrixWorld);
+  const refl = !phone && F.refl > 0, MIRROR_LAYER = 3;
+  const lin = (hex) => new THREE.Color(hex); // Color() from hex is linear-converted by three's ColorManagement
+  const uni = { uAlb: { value: lin(F.albedo) }, uAmb: { value: F.amb }, uSpotCol: { value: lin(F.spot).multiplyScalar(F.spotI) },
+    uSpotPos: { value: new THREE.Vector3(base.x + 0.2, base.y + H + 2.2, base.z + 0.9) }, uSpotTgt: { value: new THREE.Vector3(base.x, base.y + 0.02, base.z) }, // = the warm identity spot
+    uCone: { value: new THREE.Vector2(Math.cos(F.cone[0]), Math.cos(F.cone[1])) }, uC: { value: base.clone() }, uR: { value: F.radius * H },
+    uSpec: { value: F.spec }, uShin: { value: F.shin }, uRefl: { value: F.refl || 0 }, uReflTint: { value: lin(F.reflTint || 0xffffff) }, uCap: { value: F.cap },
+    uBlur: { value: F.blur || 1 }, tRefl: { value: null }, uTexel: { value: new THREE.Vector2(1 / 512, 1 / 512) }, uTexMat: { value: new THREE.Matrix4() } };
+  const mat = new THREE.ShaderMaterial({ name: "ara_look_floor", uniforms: uni, vertexShader: FloorShader.vertexShader, fragmentShader: FloorShader.fragmentShader,
+    transparent: true, depthWrite: false, defines: refl ? { FLOOR_REFL: "" } : {} });
+  let disc, mat0 = null;
+  if (existing) { disc = existing; mat0 = existing.material; const rr = existing.geometry && existing.geometry.parameters && existing.geometry.parameters.radius; if (rr) uni.uR.value = rr; existing.material = mat; existing.updateMatrixWorld(true); uni.uC.value.setFromMatrixPosition(existing.matrixWorld); }
+  else { disc = new THREE.Mesh(new THREE.CircleGeometry(F.radius * H, phone ? 48 : 96), mat);
+    disc.rotation.x = -Math.PI / 2; disc.position.set(base.x, base.y + 0.002, base.z); disc.renderOrder = -1; disc.name = "ara_look_floor_disc"; disc.userData.araLook = true; g.add(disc); }
+  // limited red bounce: a tiny point light at her hem (range 0.3 H): lifts the gown hem / feet only, never hair or face
+  let bounce = null;
+  if (F.bounce > 0) { bounce = new THREE.PointLight(lin(F.albedo).lerp(new THREE.Color(1, 0.2, 0.25), 0.6), F.bounce, 0.3 * H, 2); bounce.position.set(base.x, base.y + 0.04 * H, base.z + 0.2 * H); bounce.userData.araLook = true; g.add(bounce); }
+  let rt = null, vcam = null, mirror = null; const undoL = [];
+  if (refl) {
+    rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }); uni.tRefl.value = rt.texture; vcam = new THREE.PerspectiveCamera();
+    vcam.layers.set(MIRROR_LAYER); // her meshes only (+ the sky background): no FX points, no floor
+    root.traverse((o) => { if (o.isMesh) { const m0 = o.layers.mask; o.layers.enable(MIRROR_LAYER); undoL.push(() => { o.layers.mask = m0; }); } });
+    const n = new THREE.Vector3(0, 1, 0), pW = new THREE.Vector3(), cW = new THREE.Vector3(), view = new THREE.Vector3(), look = new THREE.Vector3(), tgt = new THREE.Vector3(),
+      rot = new THREE.Matrix4(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), sz = new THREE.Vector2();
+    mirror = () => {
+      renderer.getDrawingBufferSize(sz); const w = Math.max(64, Math.round(sz.x * F.reflRes)), h = Math.max(64, Math.round(sz.y * F.reflRes));
+      if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); uni.uTexel.value.set(1 / w, 1 / h); }
+      disc.updateMatrixWorld(); pW.setFromMatrixPosition(disc.matrixWorld); cW.setFromMatrixPosition(camera.matrixWorld);
+      view.subVectors(pW, cW); if (view.dot(n) > 0) return;
+      view.reflect(n).negate().add(pW);
+      rot.extractRotation(camera.matrixWorld); look.set(0, 0, -1).applyMatrix4(rot).add(cW);
+      tgt.subVectors(pW, look).reflect(n).negate().add(pW);
+      vcam.position.copy(view); vcam.up.set(0, 1, 0).applyMatrix4(rot).reflect(n); vcam.lookAt(tgt);
+      vcam.far = camera.far; vcam.updateMatrixWorld(); vcam.projectionMatrix.copy(camera.projectionMatrix);
+      const tm = uni.uTexMat.value; tm.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+      tm.multiply(vcam.projectionMatrix).multiply(vcam.matrixWorldInverse).multiply(disc.matrixWorld);
+      plane.setFromNormalAndCoplanarPoint(n, pW).applyMatrix4(vcam.matrixWorldInverse);
+      clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant); const e = vcam.projectionMatrix.elements;
+      q.set((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+      clip.multiplyScalar(2 / clip.dot(q)); e[2] = clip.x; e[6] = clip.y; e[10] = clip.z + 1; e[14] = clip.w;
+      const prevRT = renderer.getRenderTarget(), prevXR = renderer.xr.enabled, prevSh = renderer.shadowMap.autoUpdate;
+      renderer.xr.enabled = false; renderer.shadowMap.autoUpdate = false; disc.visible = false;
+      renderer.setRenderTarget(rt); renderer.state.buffers.depth.setMask(true); if (renderer.autoClear === false) renderer.clear();
+      renderer.render(scene, vcam);
+      renderer.setRenderTarget(prevRT); renderer.xr.enabled = prevXR; renderer.shadowMap.autoUpdate = prevSh; disc.visible = true;
+    };
+  }
+  scene.add(g);
+  return { group: g, disc, mat, bounce, refl, mirror, dispose() { scene.remove(g); undoL.forEach((f) => f()); if (existing) existing.material = mat0; else disc.geometry.dispose(); mat.dispose(); if (rt) rt.dispose(); } };
+}
+
 export function detectTier() {
   const phone = matchMedia("(max-width: 820px)").matches || /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
   const low = (navigator.deviceMemory && navigator.deviceMemory < 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency < 6);
@@ -435,7 +602,7 @@ export function applyAraLook(stage, ara, opts = {}) {
   scene.traverse((o) => { if (o.isMesh && !o.userData.araLook && !underAra(o) && [].concat(o.material).some((m) => m && m.blending === THREE.AdditiveBlending)) set(o, "visible", false); });
   const rig = new THREE.Group(); rig.name = "ara_look_rig"; rig.userData.araLook = true;
   const P = (p) => new THREE.Vector3(p[0] * H, p[1] * H, p[2] * H);
-  let key, rimL, rimR, hemi;
+  let key, rimL, rimR, hemi, back = null, face = null; // (v4 fix: back/face were undeclared under PARITY -> ReferenceError at the handle)
   if (PARITY) {
     // Textures light rig (metres, Y-up). Identity lock: a modest spotlight so the red floor still reads.
     key = new THREE.DirectionalLight(0xf2eeff, 1.3); key.position.set(1.2, 2.5, 2.5); key.target.position.set(0, H * 0.62, 0);
@@ -450,11 +617,21 @@ export function applyAraLook(stage, ara, opts = {}) {
   } else {
     const spot = (cfg, angle, pen) => { const l = new THREE.SpotLight(cfg.color, cfg.intensity, 12, angle, pen, 1.6); l.position.copy(P(cfg.pos)); l.target.position.set(0, H * 0.72, 0); l.userData.araLook = true; rig.add(l, l.target); return l; };
     key = spot(T.key, 0.42, 0.8); key.target.position.set(0, H * 0.82, 0);
-    rimL = spot(T.rimL, 0.6, 0.9); rimR = spot(T.rimR, 0.6, 0.9); const back = spot(T.back, 0.75, 0.95);
-    const face = new THREE.DirectionalLight(T.face.color, T.face.intensity); face.position.set(0.1 * H, H, 3); face.target.position.set(0, H * 0.9, 0); rig.add(face, face.target);
+    rimL = spot(T.rimL, 0.6, 0.9); rimR = spot(T.rimR, 0.6, 0.9); back = spot(T.back, 0.75, 0.95);
+    face = new THREE.DirectionalLight(T.face.color, T.face.intensity); face.position.set(0.1 * H, H, 3); face.target.position.set(0, H * 0.9, 0); rig.add(face, face.target);
     hemi = new THREE.HemisphereLight(T.hemi.sky, T.hemi.ground, T.hemi.intensity); rig.add(hemi);
   }
   scene.add(rig); undo.push(() => scene.remove(rig));
+
+  // red floor (v4): replaces body.js's additive red foot-glow disc
+  let floor = null; const floorQ = (typeof location !== "undefined" && new URLSearchParams(location.search).get("floor")) || "";
+  const floorVar = floorQ || (T.floor && T.floor.variant) || "off";
+  if (FLOOR_VARIANTS[floorVar]) {
+    root.traverse((o) => { if (o.isMesh && !o.userData.araLook && o.geometry && o.geometry.type === "CircleGeometry" && [].concat(o.material).some((m) => m && m.blending === THREE.AdditiveBlending)) set(o, "visible", false); });
+    let stageFloor = null; scene.traverse((o) => { if (o.isMesh && o.name === "ara_red_floor" && !o.userData.araLook) stageFloor = o; }); // stage 7762e6e+ floor: we re-skin THAT mesh
+    floor = makeFloor(renderer, scene, camera, root, H, Object.assign({}, FLOOR_VARIANTS[floorVar], T.floor && T.floor.tuning), phone, stageFloor); floor.variant = floorVar;
+    undo.push(() => floor.dispose());
+  }
 
   // old helmet: when the groomed Ara_Hair* meshes are present, hide anything using M_hair (it shows through the new hair)
   let hasAraHair = false; root.traverse((o) => { if (o.isMesh && /^Ara_Hair/.test(o.name)) hasAraHair = true; });
@@ -470,7 +647,14 @@ export function applyAraLook(stage, ara, opts = {}) {
   root.traverse((o) => {
     if (!o.isMesh || o.userData.araLook) return;
     const orig = o.material; if ([].concat(orig).includes(hiddenMat)) return; const list = [].concat(orig);
-    const next = list.map((m) => { if (!m) return m; if (!swapped.has(m)) { const p = PARITY ? m : upgradeMaterial(m, phone, T); swapped.set(m, p); if (p !== m) created.push(p); } return swapped.get(m); });
+    const next = list.map((m) => { if (!m) return m; if (!swapped.has(m)) { const p = PARITY ? m : upgradeMaterial(m, phone, T); swapped.set(m, p); if (p !== m) created.push(p);
+        // face-max guard: clamp skin/hair sparkle (look-dev or ara-materials) so a flake can't exceed .95
+        if (p && (MAT_NAMES.skin.test(p.name || "") || MAT_NAMES.hair.test(p.name || ""))) {
+          const prevC = p.onBeforeCompile, prevK = p.customProgramCacheKey, prevPeak = p.userData.araLookPeak;
+          capMaterialPeak(p, 0.95);
+          if (p === m) undo.push(() => { p.onBeforeCompile = prevC; p.customProgramCacheKey = prevK; delete p.userData.araLookPeak; if (prevPeak !== undefined) p.userData.araLookPeak = prevPeak; p.needsUpdate = true; });
+        }
+      } return swapped.get(m); });
     // hair cards whose COLOR_0 is a data channel (B3: rgba ~ (0,0,.18,0), strand/root data for a custom shader), not a
     // colour: GLTFLoader turns on vertexColors, which multiplies the platinum to black and the alpha to 0. Ignore it.
     const ca = o.geometry && o.geometry.attributes.color;
@@ -520,14 +704,18 @@ export function applyAraLook(stage, ara, opts = {}) {
   const stars = points(...makeStars(phone ? T.stars.phoneCount : T.stars.count, H), sparkleMaterial(dot, 0.07));
   const trails = points(...makeTrails(phone ? T.trails.phoneCount : T.trails.count, H), sparkleMaterial(dot, 0.16));
   const BK = T.bokeh || { count: 16, phoneCount: 8, front: 0 };
-  const bokeh = points(...makeBokeh(phone ? BK.phoneCount : BK.count, H, BK.front), sparkleMaterial(disc, 0.09));
+  const bokeh = points(...makeBokeh(phone ? BK.phoneCount : BK.count, H, BK.front, BK), sparkleMaterial(disc, BK.scale ?? 0.09));
   const fxList = [stars, trails, bokeh];
-  let ribbons = null, orbs = null;
+  let ribbons = null, orbs = null, veins = null;
   if (T.ribbons) { ribbons = points(...makeRibbons(phone ? T.ribbons.phoneCount : T.ribbons.count, H), sparkleMaterial(dot, 0.12)); fxList.push(ribbons); }
   for (const p of fxList) { p.userData.araLook = true; fx.add(p); }
   if (T.orbs) { const wings = []; root.traverse((o) => { if (o.isMesh && [].concat(o.material).some((m) => m && MAT_NAMES.wing.test(m.name))) wings.push(o); });
-    const od = makeOrbs(wings, root, phone ? T.orbs.phoneCount : T.orbs.count);
-    if (od[0].length) { orbs = points(...od, sparkleMaterial(disc, 0.5)); orbs.userData.araLook = true; root.add(orbs); undo.push(() => root.remove(orbs)); } }
+    const od = makeOrbs(wings, root, phone ? T.orbs.phoneCount : T.orbs.count, T.orbs.colors, T.orbs.bright);
+    if (od[0].length) { orbs = points(...od, sparkleMaterial(disc, T.orbs.scale ?? 0.5)); orbs.userData.araLook = true; root.add(orbs); undo.push(() => root.remove(orbs)); }
+    if (T.veinNodes) { const vd = makeVeinNodes(wings, root, phone ? T.veinNodes.phoneCount : T.veinNodes.count, T.veinNodes.colors);
+      if (vd[0].length) { veins = points(...vd, sparkleMaterial(dot, T.veinNodes.scale ?? 0.06)); veins.userData.araLook = true; root.add(veins); undo.push(() => root.remove(veins)); } } }
+  const headY = H * 0.92;
+  [stars, trails, bokeh, ribbons, orbs, veins].forEach((p) => { if (p && p.material && p.material.uniforms && p.material.uniforms.uHead) { p.material.uniforms.uHead.value.set(0, headY, 0); p.material.uniforms.uHeadR.value = 0.22 * H; } });
   stars.renderOrder = -2; bokeh.renderOrder = -1;
   scene.add(fx); undo.push(() => scene.remove(fx));
 
@@ -544,7 +732,7 @@ export function applyAraLook(stage, ara, opts = {}) {
   const splitBloom = !!bloom && !composer.passes.includes(bloom);
   if (splitBloom) {
     const BL = 1, onBloom = (o) => { const m0 = o.layers.mask; o.layers.enable(BL); undo.push(() => { o.layers.mask = m0; }); };
-    fx.traverse(onBloom); if (orbs) onBloom(orbs);
+    fx.traverse(onBloom); if (orbs) onBloom(orbs); if (veins) onBloom(veins);
     if (T.bloom.wings !== false) root.traverse((o) => { if (o.isMesh && [].concat(o.material).some((m) => m && MAT_NAMES.wing.test(m.name))) onBloom(o); });
     let stageBg = scene.background; const bdesc = Object.getOwnPropertyDescriptor(scene, "background");
     Object.defineProperty(scene, "background", { configurable: true, enumerable: true,
@@ -566,18 +754,20 @@ export function applyAraLook(stage, ara, opts = {}) {
     trails.rotation.y = time.value * 0.04; updateBlink();
     resScale.value = renderer.domElement.height / 1024;
     if (ribbons) ribbons.rotation.y = Math.sin(time.value * 0.15) * 0.08;
+    if (floor && floor.mirror) floor.mirror(); // planar reflection, once per frame, outside the stage's two composers
     render0(dt);
   };
   undo.push(() => { composer.render = render0; });
 
   const handle = {
-    version: LOOK_VERSION, tier, tuning: T, grade, lights: { key, rimL, rimR, back, face, hemi },
+    version: LOOK_VERSION, tier, tuning: T, grade, floor, lights: { key, rimL, rimR, back, face, hemi },
     report() {
       const tx = []; created.forEach((m) => ["map", "normalMap", "roughnessMap", "emissiveMap", "alphaMap"].forEach((k) => { const t = m[k]; if (t && t.image) tx.push(`${m.name}.${k} ${t.image.width}x${t.image.height}`); }));
       return { version: LOOK_VERSION, hairDataColorIgnored: dataColor, tier, eyes: eyes.map((e) => e.name), blinkMorphs: blinkNames, passes: composer.passes.map((p) => p.constructor.name), materials: created.map((m) => m.name),
-        preset: opts.preset || 'v2', particles: { stars: stars.geometry.attributes.position.count, trails: trails.geometry.attributes.position.count, ribbons: ribbons ? ribbons.geometry.attributes.position.count : 0, orbs: orbs ? orbs.geometry.attributes.position.count : 0, bokeh: bokeh.geometry.attributes.position.count }, textures: [...new Set(tx)],
+        preset: opts.preset || 'v2', particles: { stars: stars.geometry.attributes.position.count, trails: trails.geometry.attributes.position.count, ribbons: ribbons ? ribbons.geometry.attributes.position.count : 0, orbs: orbs ? orbs.geometry.attributes.position.count : 0, bokeh: bokeh.geometry.attributes.position.count , veinNodes: veins ? veins.geometry.attributes.position.count : 0}, textures: [...new Set(tx)],
         bloom: bloom ? { s: bloom.strength, r: bloom.radius, t: bloom.threshold, res: bloom.resolution ? [bloom.resolution.x, bloom.resolution.y] : null } : null,
-        toneMapping: renderer.toneMapping, exposure: renderer.toneMappingExposure, pixelRatio: renderer.getPixelRatio() };
+        toneMapping: renderer.toneMapping, exposure: renderer.toneMappingExposure, pixelRatio: renderer.getPixelRatio(),
+        floor: floor ? { variant: floor.variant, mirror: !!floor.mirror, bounce: !!floor.bounce } : null };
     },
     revert() { dead = true; while (undo.length) undo.pop()(); if (sky) sky.dispose(); if (hdrTex) hdrTex.dispose(); if (envRT2) envRT2.dispose(); created.forEach((m) => m.dispose()); hiddenMat.dispose(); envRT.dispose(); bg.dispose(); dot.dispose(); disc.dispose();
       [stars, trails, bokeh, ribbons, orbs].forEach((p) => { if (p) { p.geometry.dispose(); p.material.dispose(); } }); },
