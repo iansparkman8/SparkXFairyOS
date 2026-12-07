@@ -134,3 +134,8 @@ body.listening #portrait{filter:brightness(1.03)}
 @media (max-width:520px){.tools{gap:4px}.pill,.seg button{padding:7px 10px}}
 /* 3D stage owns the deep-space backdrop now (stage.js); keep the veil light so the glow is not crushed */
 body[data-mode="3d"] #veil{background:linear-gradient(to bottom,rgba(2,2,8,.45),transparent 14%,transparent 62%,rgba(2,2,8,.7) 90%)!important}
+
+/* v23 living art: on wide screens the chat moves to her right so it never covers her chin or neck */
+@media (min-width: 900px) and (min-aspect-ratio: 5/4) {
+  body[data-art] #talk{left:auto;right:max(16px,3vw);transform:none;width:min(500px,40vw)}
+}

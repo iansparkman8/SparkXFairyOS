@@ -40,7 +40,7 @@ function showPortrait() {
 }
 function dropToPortrait(why) {
   try { if (house && house.dispose) house.dispose(); } catch (e) {}
-  ara3d = null; house = null;
+  ara3d = null; house = null; delete body.dataset.art; if ($("artBtn")) $("artBtn").hidden = true;
   console.warn("[ara] falling back to her photoreal film:", why);
   showPortrait();
 }
@@ -101,6 +101,42 @@ async function arriveHouse() {
     requestAnimationFrame(tick);
   }
 }
+// ---------- her living art (default body) ----------
+// Ian's own Ara art brought to life in WebGL (art.js): depth parallax, lids, lips/jaw on visemes, smile, wink, glow.
+// Same hooks as her 3D body, so chat, voice, gestures, Mind cues and the smile beat drive it unchanged.
+// ?body=art|3d|2d picks the body; &art=close|full (or the Close-up / Full body pill) picks the painting.
+const ART_KEY = "ara.art.v1";
+function artFrame() {
+  // the screen box her face must stay inside: below the header/chips, left of the chat when it sits at the right
+  const w = innerWidth, h = innerHeight, top = $("top").getBoundingClientRect(), g = $("gestures").getBoundingClientRect(), t = $("talk").getBoundingClientRect();
+  const chipsTop = g.height && g.top < h * 0.5 ? g.bottom : top.bottom;
+  const chatRight = t.left > w * 0.4 && t.width < w * 0.6;
+  return { l: 0, t: Math.max(top.bottom, chipsTop), r: chatRight ? t.left - 12 : w, b: h };
+}
+function paintArtBtn() { const b = $("artBtn"); if (!b || !ara3d || !ara3d.setVariant) return; b.hidden = false; const full = ara3d.variant === "full"; b.textContent = full ? "Close-up" : "Full body"; b.setAttribute("aria-pressed", String(full)); }
+async function arriveArt() {
+  const { mountArt } = await import("./art.js");
+  const phone = isPhone() || lowEnd();
+  const variant = qs.get("art") || store.get(ART_KEY, "close");
+  body.dataset.art = variant; // lets the CSS move the chat before she is framed
+  ara3d = await mountArt($("house"), { variant, phone, frame: artFrame, onProgress: (p) => { $("loadtxt").textContent = `Ara is coming to the door… ${Math.round(p * 100)}%`; } });
+  house = ara3d.stage; window.AraBody = ara3d; window.__ara3d = ara3d; window.araStage = house;
+  body.dataset.mode = "3d"; body.dataset.art = ara3d.variant; $("loader").classList.add("gone");
+  requestAnimationFrame(() => ara3d && ara3d.refit && ara3d.refit());
+  paintArtBtn();
+  smileBeat("intro");
+  // Weak-device gate: under ~20 fps for the first seconds she falls back to the still portrait (Playwright skipped; ?fallback=fps forces it).
+  if (qs.get("fallback") === "fps" || !navigator.webdriver) {
+    const t0 = performance.now(); let n = 0;
+    const tick = (now) => { n++; if (now - t0 < 4000) requestAnimationFrame(tick); else { const fps = n * 1000 / Math.max(1, now - t0); window.__araFps = fps; if (fps < 20 && body.dataset.mode === "3d" && body.dataset.art) dropToPortrait("fps " + fps.toFixed(1)); } };
+    requestAnimationFrame(tick);
+  }
+}
+if ($("artBtn")) $("artBtn").onclick = async () => {
+  if (!ara3d || !ara3d.setVariant) return;
+  const next = ara3d.variant === "full" ? "close" : "full"; sfx.shimmer();
+  try { await ara3d.setVariant(next); store.set(ART_KEY, next); body.dataset.art = next; paintArtBtn(); ara3d.refit && ara3d.refit(); } catch (e) { toast("Couldn't change the view"); }
+};
 $("nightBtn").onclick = () => {
   if (!house) return; const on = $("nightBtn").getAttribute("aria-pressed") !== "true";
   house.setNight(on); paintNight(on); sfx.shimmer();
@@ -499,9 +535,13 @@ try {
   // One link (Ian t391u): her 3D body is the default. ?body=2d, no WebGL2, or very low memory shows her photoreal film (still if the video cannot play).
   const lowMem = typeof navigator.deviceMemory === "number" && navigator.deviceMemory < 2 && qs.get("body") !== "3d";
   const use3D = qs.get("body") !== "2d" && !lowMem && (CFG.BODY_LIVE === true || qs.get("body") === "3d");
-  if (!use3D) { showPortrait(); }
-  else try { await arriveHouse(); }
-  catch (e) { console.warn("[ara] 3D body unavailable, showing her portrait:", e && e.message); showPortrait(); }
+  // v23: her living art is the default body. ?body=3d keeps the rigged 3D body, ?body=2d (or very low memory) the still portrait.
+  const bodyQ = qs.get("body") || "art";
+  if (bodyQ === "3d" && use3D) { try { await arriveHouse(); } catch (e) { console.warn("[ara] 3D body unavailable, showing her portrait:", e && e.message); showPortrait(); } }
+  else if (bodyQ === "2d" || lowMem) { showPortrait(); }
+  else try { await arriveArt(); }
+  catch (e) { console.warn("[ara] living art unavailable, showing her portrait:", e && e.message); delete body.dataset.art; showPortrait(); }
+
   // Late greetings must not land on top of a newer question (FIRST_LINE timer or /api/open).
   const greetSince = Date.now();
   const greetStale = () => greetCtl.signal.aborted || busy || chat.some((m) => m.who === "me" && m.t >= greetSince);

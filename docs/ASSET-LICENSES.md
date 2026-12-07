@@ -50,3 +50,14 @@ Verdict: **proven original.** The mesh is procedural geometry made by our own co
   - The generator code was written on the box. I found no third-party mesh data in it.
   - Textures are a separate question, covered row by row above.
 - **Evidence:** `rapid-rd/audit-2026-11-29/provenance/` (lineage.txt, rerun.log, cmp_blend.py, surf.py, dump.mjs).
+
+## Living art (v23, default body)
+
+| File | Source | Licence |
+|---|---|---|
+| app/art/close.webp | WebP of app/assets/Ara_CloseUp_Wink.jpg (Ian Sparkman's own Ara art), pixels unchanged | owned by Ian Sparkman, all rights reserved |
+| app/art/close-sm.webp | 720x1280 phone copy of the above | owned by Ian Sparkman, all rights reserved |
+| app/art/full.webp | WebP of app/assets/Ara_FullBody_Holographic.jpg (Ian Sparkman's own Ara art), pixels unchanged | owned by Ian Sparkman, all rights reserved |
+| app/art/full-sm.webp | 720x1280 phone copy of the above | owned by Ian Sparkman, all rights reserved |
+| app/art/close-depth.png | depth map of the close-up, Depth Anything V2 Small (onnx-community/depth-anything-v2-small, model_quantized.onnx) run offline on CPU | model Apache-2.0; output derived from Ian's art |
+| app/art/full-depth.png | depth map of the full body, same model and run | model Apache-2.0; output derived from Ian's art |
