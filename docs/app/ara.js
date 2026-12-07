@@ -66,6 +66,8 @@ async function arriveHouse() {
   const url = qs.get("glb") || (hd ? CFG.BODY_HD : CFG.BODY_PHONE);
   ara3d = await loadAraBody(url, { onProgress: (p) => { $("loadtxt").textContent = `Ara is coming to the door… ${Math.round(p * 100)}%`; } });
   window.AraBody = ara3d; window.__ara3d = ara3d;
+  // Sleeve fix: the old flat drape cards (sleeve_drape_L/R) read as solid lavender slabs. Hide the meshes only; the drape_* joints and clip targets stay (67-joint rig). ?drapes=on keeps them.
+  if (qs.get("drapes") !== "on") { const hid = []; ara3d.root.traverse((o) => { if (o.name === "sleeve_drape_L" || o.name === "sleeve_drape_R") { o.visible = false; hid.push(o.name); } }); window.__araDrapesHidden = hid; }
   const { mountStage } = await import("./stage.js");
   house = mountStage($("house"), ara3d, { hd });
   window.araStage = house;
