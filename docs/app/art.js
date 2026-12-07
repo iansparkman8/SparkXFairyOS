@@ -14,14 +14,14 @@ const ART = {
     cheekL: [330, 900, 120, 90], cheekR: [760, 960, 110, 90], cheekLift: 9,
     // body life (v26): face held still inside prot; hair roots pinned at the crown; no wings/arms in this crop; the pointed shape at top left is pinned (Ian's call)
     body: { prot: [550, 830, 400, 530], crown: [560, 250, 520], wing: [0, 0, 0, 0], arm: [0, 0, 0, 0], chest: [420, 1760, 620, 380], hem: [1380, 1792],
-      amp: [9, 0, 2.5, 0], breath: 4 } },
+      amp: [11, 0, 2.5, 0], breath: 4, keep: 1.3 }, crop: 0.2 },
   // full body: landmarks measured by hand on 7x crops of Ara_FullBody_Holographic.jpg (corners, lid lines, iris, lip parting)
   full: { W: 1008, H: 1792, face: [470, 290], faceTop: 170, head: [9, 5], sag: 0.0, open: 1.8,
     eyeL: { c: [438, 282], r: [12.5, 6.5], a: -19 }, eyeR: { c: [496, 255], r: [18, 7.5], a: -25 }, mouth: { c: [477.5, 309.5], r: [12.1, 2.3], a: -23.6 },
     cheekL: [446, 298, 10, 8], cheekR: [505, 281, 11, 8], cheekLift: 1.3,
     // body life (v26): wing bases (left, right) and shoulder pivots (left, right) pinned; bodice above hem.x stays put; legs move with the gown
     body: { prot: [468, 283, 54, 70], crown: [455, 178, 330], wing: [318, 410, 600, 405], arm: [432, 398, 614, 412], chest: [495, 415, 125, 85], hem: [640, 1560],
-      amp: [4, 0.011, 6, 0.007], breath: 1.3 } }
+      amp: [4, 0.011, 6, 0.007], breath: 1.3, keep: 1.45 }, crop: 0.14 }
 };
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -32,7 +32,7 @@ uniform sampler2D tCol, tDep;
 uniform vec2 uRes, uOff, uImg, uFeath, uFace; uniform float uScale, uTime, uBreath, uGlow, uSpark, uNight, uPulse, uTilt;
 uniform float uOpen, uSmile, uRound, uWide, uPress, uSoft, uSag, uOpenK, uCheekLift;
 uniform vec2 uHead, uGaze; uniform vec4 uEyeL, uEyeR, uMouth, uCheekL, uCheekR; uniform vec3 uAng; uniform vec2 uBlink;
-uniform sampler2D tMask; uniform vec4 uProt, uWing, uArm, uChest, uAmp; uniform vec3 uCrown; uniform vec2 uHem; uniform float uBr, uBreathPx, uLife;
+uniform sampler2D tMask; uniform vec4 uProt, uWing, uArm, uChest, uAmp; uniform vec3 uCrown; uniform vec2 uHem; uniform float uBr, uBreathPx, uLife, uKeep;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, s, -s, c); } // column-major: rotates by +a (y down)
 vec2 tuv(vec2 ip){ return vec2(ip.x / uImg.x, 1.0 - ip.y / uImg.y); }
@@ -100,8 +100,9 @@ vec3 stars(vec2 p){
 // Body life: soft region masks (R hair, G wings, B gown + sheer sleeves + legs, A arms/hands) drive tiny smooth warps.
 // The face ellipse is held still; roots, wing bases and shoulders are pinned. Returns the displaced lookup; wl = wing light.
 vec2 body(vec2 ip, inout float wl){
+  if (uLife <= 0.0) return ip;
   vec4 m = texture2D(tMask, tuv(ip)) * uLife;
-  vec2 pe = (ip - uProt.xy) / uProt.zw; float keep = smoothstep(1.0, 1.45, length(pe)); // 0 on the face
+  vec2 pe = (ip - uProt.xy) / uProt.zw; float keep = smoothstep(1.0, uKeep, length(pe)); // 0 on the face
   float t = uTime; vec2 d = vec2(0.0);
   // breathing: chest + shoulders rise a hair with the idle breath
   vec2 ce = (ip - uChest.xy) / uChest.zw; d.y -= uBreathPx * uBr * exp(-dot(ce, ce) * 1.6) * keep;
@@ -158,7 +159,10 @@ void main(){
   vec2 ed = min(ip, uImg - ip);
   float a = smoothstep(-uFeath.x * 0.05, uFeath.x, ed.x) * smoothstep(-uFeath.y * 0.05, uFeath.y, ed.y);
   vec3 haze = texture2D(tCol, vec2(0.5, cuv.y), 9.0).rgb;
-  vec3 bg = vec3(0.012, 0.014, 0.035) + haze * 0.12 * exp(-max(-min(ed.x, 0.0), 0.0) / 500.0) + stars(sp);
+  float mx = abs(mod(ip.x / uImg.x + 1.0, 2.0) - 1.0); // mirrored, very soft copy of her own painting fills the sides (nebula, not flat black)
+  float outd = max(-min(ed.x, 0.0), 0.0) / uImg.x;
+  vec3 neb = texture2D(tCol, vec2(mx, cuv.y), 8.0).rgb * smoothstep(1.6, 0.0, outd) * (0.40 + 0.25 * sin(uTime * 0.12 + ip.y / 500.0));
+  vec3 bg = vec3(0.014, 0.016, 0.042) + haze * 0.05 * exp(-outd * uImg.x / 500.0) + neb * 0.20 + stars(sp);
   vec3 c = mix(bg, col, a);
   c += stars(sp + 333.0) * 0.35 * smoothstep(0.18, 0.02, L) * a;
   c *= mix(1.0, 0.86, uNight); c += uNight * 0.03 * vec3(0.3, 0.3, 0.6);
@@ -201,7 +205,7 @@ export async function mountArt(container, { variant = "close", phone = false, on
   const V2 = (a, b) => new THREE.Vector2(a, b), V4 = (a) => new THREE.Vector4(...a);
   const U = {
     tCol: { value: tCol }, tDep: { value: tDep }, tMask: { value: tMask }, uProt: { value: new THREE.Vector4() }, uWing: { value: new THREE.Vector4() }, uArm: { value: new THREE.Vector4() },
-    uChest: { value: new THREE.Vector4() }, uAmp: { value: new THREE.Vector4() }, uCrown: { value: new THREE.Vector3() }, uHem: { value: V2() }, uBr: { value: 0 }, uBreathPx: { value: 0 }, uLife: { value: 1 }, uRes: { value: V2() }, uOff: { value: V2() }, uImg: { value: V2(A.W, A.H) }, uFeath: { value: V2(1, 1) }, uFace: { value: V2() },
+    uChest: { value: new THREE.Vector4() }, uAmp: { value: new THREE.Vector4() }, uCrown: { value: new THREE.Vector3() }, uHem: { value: V2() }, uBr: { value: 0 }, uBreathPx: { value: 0 }, uLife: { value: 1 }, uKeep: { value: 1.45 }, uRes: { value: V2() }, uOff: { value: V2() }, uImg: { value: V2(A.W, A.H) }, uFeath: { value: V2(1, 1) }, uFace: { value: V2() },
     uScale: { value: 1 }, uTime: { value: 0 }, uBreath: { value: 0 }, uGlow: { value: 0.16 }, uSpark: { value: phone ? 0.4 : 0.5 }, uNight: { value: 0 }, uPulse: { value: 0 }, uTilt: { value: 0 },
     uOpen: { value: 0 }, uSmile: { value: 0 }, uRound: { value: 0 }, uWide: { value: 0 }, uPress: { value: 0 }, uSoft: { value: 0 }, uSag: { value: 0 }, uOpenK: { value: 1 }, uCheekLift: { value: 0 },
     uHead: { value: V2() }, uGaze: { value: V2() }, uBlink: { value: V2() },
@@ -214,7 +218,7 @@ export async function mountArt(container, { variant = "close", phone = false, on
     U.uCheekL.value.copy(V4(A.cheekL)); U.uCheekR.value.copy(V4(A.cheekR));
     U.uAng.value.set(A.eyeL.a, A.eyeR.a, A.mouth.a).multiplyScalar(Math.PI / 180);
     const B = A.body; U.uProt.value.copy(V4(B.prot)); U.uWing.value.copy(V4(B.wing)); U.uArm.value.copy(V4(B.arm)); U.uChest.value.copy(V4(B.chest));
-    U.uAmp.value.copy(V4(B.amp)); U.uCrown.value.set(...B.crown); U.uHem.value.set(...B.hem); U.uBreathPx.value = B.breath;
+    U.uAmp.value.copy(V4(B.amp)); U.uCrown.value.set(...B.crown); U.uHem.value.set(...B.hem); U.uBreathPx.value = B.breath; U.uKeep.value = B.keep;
   }
   bindGeom();
   const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: U, depthTest: false, depthWrite: false });
@@ -222,7 +226,7 @@ export async function mountArt(container, { variant = "close", phone = false, on
   scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
 
   // Framing: keep her face clear of the UI. frame() (from ara.js) returns the free screen box {l, t, r, b} in CSS px.
-  const dprCap = phone ? 1.5 : 2;
+  let dprCap = phone ? 1.5 : 2;
   function fit() {
     const w = container.clientWidth || innerWidth, h = container.clientHeight || innerHeight, dpr = Math.min(devicePixelRatio || 1, dprCap);
     renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
@@ -235,8 +239,11 @@ export async function mountArt(container, { variant = "close", phone = false, on
       const need = bt + 6 * dpr - A.faceTop * s; if (oy < need) oy = Math.min(need, H * 0.25); // her face below the header/chips
       U.uFeath.value.set(1, oy > 1 ? 120 : 1);
     } else { // wide: her full height in the free box beside the chat
-      const bt2 = bt + 6 * dpr; s = Math.min(H / A.H, (H - bt2) / Math.max(1, A.H - A.faceTop)); oy = H - A.H * s; ox = bl + (bw - A.W * s) / 2;
-      if (A.W * s > bw) ox = bl + bw * 0.5 - A.face[0] * s;
+      // wide desktop: as large as the free height allows (the dress tail / shoulders may run off the bottom a little), face just under the chips,
+      // centred on the screen (shifted left only enough to keep her face and hands clear of the chat), starfield + soft nebula on the sides
+      const bt2 = bt + 6 * dpr, crop = (A.crop || 0) * H; s = Math.min((H + crop - bt2) / Math.max(1, A.H - A.faceTop), 1.35 * H / A.H); oy = bt2 - A.faceTop * s; if (oy > 0) oy = Math.min(oy, H - A.H * s > 0 ? H - A.H * s : 0);
+      const aw = A.W * s, cx = Math.min(W / 2, br - aw / 2 + 0.16 * aw); ox = Math.max(bl - 0.1 * aw, cx - aw / 2);
+      if (aw > bw * 1.25) ox = bl + bw * 0.5 - A.face[0] * s;
       U.uFeath.value.set(200, oy > 1 ? 120 : 1);
     }
     U.uScale.value = s; U.uOff.value.set(ox, oy);
@@ -263,7 +270,7 @@ export async function mountArt(container, { variant = "close", phone = false, on
     talk_loop: [3.4, (u, e, t) => ({ hy: 0.35 * S(t * 4.2) * e, glow: 0.15 * e })],
     nod: [1.6, (u, e) => ({ hy: 0.8 * S(u * PI * 2) * e })]
   };
-  let raf = 0, last = performance.now(), night = false, alive = true, skip = 0, frames = 0, manual = false;
+  let acc = 0, nacc = 0, raf = 0, last = performance.now(), night = false, alive = true, skip = 0, frames = 0, manual = false;
   function update(dt) {
     const t = (st.t += dt);
     st.next -= dt;
@@ -317,6 +324,8 @@ export async function mountArt(container, { variant = "close", phone = false, on
     if (document.hidden) { last = now; return; }
     if (phone && (skip ^= 1)) return;  // phones: ~30 fps
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    // cheap fps win: if the real frame rate stays low, drop the render resolution one step (never below 1x); close-ups stay sharp otherwise
+    if (dt > 0) { acc += dt; nacc++; if (acc > 2.5) { const f = nacc / acc; acc = 0; nacc = 0; if (f < (phone ? 24 : 45) && dprCap > 1.01) { dprCap = Math.max(1, dprCap - 0.5); fit(); } } }
     update(dt); renderer.render(scene, cam); frames++;
   }
   raf = requestAnimationFrame(frameLoop);

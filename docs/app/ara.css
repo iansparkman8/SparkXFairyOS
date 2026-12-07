@@ -138,4 +138,8 @@ body[data-mode="3d"] #veil{background:linear-gradient(to bottom,rgba(2,2,8,.45),
 /* v23 living art: on wide screens the chat moves to her right so it never covers her chin or neck */
 @media (min-width: 900px) and (min-aspect-ratio: 5/4) {
   body[data-art] #talk{left:auto;right:max(16px,3vw);transform:none;width:min(500px,40vw)}
+  /* v27: the gesture chips become a quiet column at her left so nothing crosses her face or hands and she can use the full height */
+  body[data-art] #gestures{left:max(14px,2vw);right:auto;top:calc(72px + var(--safe-t))!important;width:auto;flex-direction:column;align-items:stretch;overflow:visible;padding:4px;justify-content:flex-start}
+  body[data-art] #gestures>:first-child,body[data-art] #gestures>:last-child{margin:0}
+  body[data-art] #gestures button{min-height:44px;padding:5px 14px;text-align:left}
 }

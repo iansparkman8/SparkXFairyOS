@@ -111,7 +111,8 @@ const ART_KEY = "ara.art.v1";
 function artFrame() {
   // the screen box her face must stay inside: below the header/chips, left of the chat when it sits at the right
   const w = innerWidth, h = innerHeight, top = $("top").getBoundingClientRect(), g = $("gestures").getBoundingClientRect(), t = $("talk").getBoundingClientRect();
-  const chipsTop = g.height && g.top < h * 0.5 ? g.bottom : top.bottom;
+  const col = getComputedStyle($("gestures")).flexDirection === "column"; // wide desktop: chips sit in a left column, not across the top
+  const chipsTop = !col && g.height && g.top < h * 0.5 ? g.bottom : top.bottom;
   const chatRight = t.left > w * 0.4 && t.width < w * 0.6;
   return { l: 0, t: Math.max(top.bottom, chipsTop), r: chatRight ? t.left - 12 : w, b: h };
 }
