@@ -16,7 +16,7 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 // Poly Haven "Dikhololo Night" HDRI (CC0). Both optional: if they fail to load the procedural sky/env stays.
 const ENV_BASE = new URL("./env/", import.meta.url).href;
 
-export const LOOK_VERSION = "v23"; // module rev 6: v4rf + sheer fix (keep ara-materials M_sheer, no glitter/rim, hem fade). ?look=v1 loads ara-look-v1.js; ?sheer=v4 restores the old rebuild
+export const LOOK_VERSION = "v23b"; // module rev 7: v23 + cuff-only hem fade (rest-pose forearm axis). ?look=v1 loads ara-look-v1.js; ?sheer=v4 restores the old rebuild
 // ?floor=a|b|c|off overrides the v4 floor variant (look-dev / A-B only).
 // ---- tuning (all values documented in README) ----
 export const TUNING = {
@@ -139,14 +139,62 @@ function toPhysical(m, extra) {
   p.defines = { STANDARD: "", PHYSICAL: "" }; p.name = m.name; Object.assign(p, extra); p.needsUpdate = true; return p;
 }
 
-// v23: do NOT rebuild M_sheer / ara_sleeve_sheer. body.js already ran upgradeAraMaterials, which sets
+// v23/v23b: do NOT rebuild M_sheer / ara_sleeve_sheer. body.js already ran upgradeAraMaterials, which sets
 // the voile alpha/normal maps, iridescence, opacity (0.75 / phone 0.38) and colour 0xdcdcf4. Replacing
 // that material (v4 and earlier) dropped the sleeve fix. We keep the incoming material and only:
 //   - zero glitter / sparkle emissive (ara-materials uSparkStr, and we never add glitterPatch)
 //   - zero the look fresnel rim
-//   - fade alpha toward the sleeve hem. On the shipped tubes (body_3) UV.y is ~0.88 at the shoulder
-//     and ~1.0 at the hem (corr(v, worldY) ~= -0.98); the same layout is on sleeve_drape_L/R.
-//     Bodies hides those drape cards; we do not, and we never hide body_3 (the arm sleeves).
+//   - fade alpha toward the sleeve hem.
+// UV.y is monotonic along the arm (0.879 at the cap, ~1 at the wrist) but it is the WRONG axis for a
+// cuff fade: 0.94 sits at the elbow (~250 mm short of the wrist), and from ~+6 mm past the wrist to
+// the hem (~+34 mm, a ~106-120 mm bell) every vert is quantized to UV.y = 0.99975586. A UV fade
+// therefore cannot fall off across the cuff. We tag a pose-stable `sheerHem` attribute from bind-pose
+// position along the nearer forearm_L/R -> hand_L/R axis, 0 at the wrist, 1 by +30 mm (hem ~+34 mm).
+// Bodies hides sleeve_drape_L/R; we do not hide body_3 (the arm sleeves).
+function bindBoneWorld(skel, name) {
+  if (!skel || !skel.bones || !skel.boneInverses) return null;
+  const i = skel.bones.findIndex((b) => b.name === name);
+  if (i < 0 || !skel.boneInverses[i]) return null;
+  return new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(skel.boneInverses[i]).invert());
+}
+function sstep(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / Math.max(b - a, 1e-6)));
+  return t * t * (3 - 2 * t);
+}
+function tagSheerHemAttribute(mesh, zero = false) {
+  const geo = mesh && mesh.geometry, pos = geo && geo.getAttribute("position");
+  if (!pos) return;
+  if (geo.getAttribute("sheerHem") && geo.userData.araSheerHem === "v23b" && !zero) return;
+  const arr = new Float32Array(pos.count);
+  if (!zero && mesh.isSkinnedMesh && mesh.skeleton) {
+    const sides = [];
+    for (const s of ["L", "R"]) {
+      const E = bindBoneWorld(mesh.skeleton, "forearm_" + s), W = bindBoneWorld(mesh.skeleton, "hand_" + s);
+      if (!E || !W) continue;
+      const ax = W.clone().sub(E), len = ax.length();
+      if (len < 1e-4) continue;
+      ax.multiplyScalar(1 / len);
+      sides.push({ E, ax, len });
+    }
+    if (sides.length) {
+      const Q = mesh.bindMatrix ? mesh.bindMatrix : new THREE.Matrix4();
+      const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(Q);
+        let best = sides[0], bd = v.distanceTo(best.E);
+        for (let k = 1; k < sides.length; k++) {
+          const d = v.distanceTo(sides[k].E);
+          if (d < bd) { bd = d; best = sides[k]; }
+        }
+        const t = v.clone().sub(best.E).dot(best.ax);
+        arr[i] = sstep(best.len, best.len + 0.030, t); // 0 at wrist, 1 by +30 mm (cuff / hem)
+      }
+    }
+  }
+  geo.setAttribute("sheerHem", new THREE.BufferAttribute(arr, 1));
+  geo.userData.araSheerHem = "v23b";
+}
+
 function tuneSheer(m, T) {
   if (!m) return m;
   if (m.emissive) m.emissive.setHex(0x000000);
@@ -160,21 +208,21 @@ function tuneSheer(m, T) {
   m.userData.araSheerTuned = true;
   m.transparent = true; m.depthWrite = false;
   const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : () => "";
-  m.customProgramCacheKey = () => prevKey() + "|sheerHemV23";
+  m.customProgramCacheKey = () => prevKey() + "|sheerHemV23b";
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(m, sh, r);
     if (sh.uniforms.uSparkStr) { sh.uniforms.uSparkStr.value = 0; m.userData.uSparkStr = sh.uniforms.uSparkStr; }
     if (sh.uniforms.uRim) { sh.uniforms.uRim.value = 0; m.userData.uRim = sh.uniforms.uRim; }
     if (sh.uniforms.uGlit) { sh.uniforms.uGlit.value = 0; m.userData.uGlit = sh.uniforms.uGlit; }
-    if (sh.fragmentShader.includes("araSheerHem")) return;
-    if (!sh.vertexShader.includes("vSheerV")) {
-      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vSheerV;")
-        .replace("#include <uv_vertex>", "#include <uv_vertex>\nvSheerV = uv.y;");
+    if (sh.fragmentShader.includes("araSheerHemV23b")) return;
+    if (!sh.vertexShader.includes("vSheerHem")) {
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vSheerHem;\nattribute float sheerHem;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSheerHem = sheerHem;");
     }
-    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vSheerV;")
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vSheerHem;")
       .replace("#include <alphamap_fragment>", `#include <alphamap_fragment>
-{ // araSheerHem: fade the voile toward the hem (UV.y -> 1). Arms (lower v) stay visible.
-  diffuseColor.a *= 1.0 - 0.88 * smoothstep(0.94, 0.999, vSheerV); }`);
+{ // araSheerHemV23b: fade from the wrist to the cuff/hem (sheerHem bind-pose attribute, not UV.y).
+  diffuseColor.a *= 1.0 - 0.88 * vSheerHem; }`);
   };
   m.needsUpdate = true;
   return m;
@@ -735,6 +783,9 @@ export function applyAraLook(stage, ara, opts = {}) {
           undo.push(() => { p.onBeforeCompile = prevC; p.customProgramCacheKey = prevK; if (!prevTuned) delete p.userData.araSheerTuned; p.needsUpdate = true; });
         }
       } return swapped.get(m); });
+    if (sheerFix && next.some((m) => m && MAT_NAMES.sheer.test(m.name || ""))) {
+      tagSheerHemAttribute(o, /sleeve_drape/.test(o.name || ""));
+    }
     // hair cards whose COLOR_0 is a data channel (B3: rgba ~ (0,0,.18,0), strand/root data for a custom shader), not a
     // colour: GLTFLoader turns on vertexColors, which multiplies the platinum to black and the alpha to 0. Ignore it.
     const ca = o.geometry && o.geometry.attributes.color;
