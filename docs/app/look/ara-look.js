@@ -16,7 +16,7 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 // Poly Haven "Dikhololo Night" HDRI (CC0). Both optional: if they fail to load the procedural sky/env stays.
 const ENV_BASE = new URL("./env/", import.meta.url).href;
 
-export const LOOK_VERSION = "v4rf"; // module rev 5: presets v2 (default tuning), v3, v4 (= v3 + crystal pass + red floor under the warm key spot); ?look=v1 loads ara-look-v1.js
+export const LOOK_VERSION = "v23"; // module rev 6: v4rf + sheer fix (keep ara-materials M_sheer, no glitter/rim, hem fade). ?look=v1 loads ara-look-v1.js; ?sheer=v4 restores the old rebuild
 // ?floor=a|b|c|off overrides the v4 floor variant (look-dev / A-B only).
 // ---- tuning (all values documented in README) ----
 export const TUNING = {
@@ -34,7 +34,7 @@ export const TUNING = {
   skin: { tint: 0xfaf8fa, roughness: 0.58, sheen: 0.4, sheenColor: 0xf2e8ff, warm: 0xffc9b8, warmAmt: 0.2,
     glitter: 2.0, glitterDensity: 900, glitterTint: 0xf2eeff },
   gown: { iridescence: 1.0, ior: 1.32, thick: [300, 900], roughness: 0.4, metalness: 0.15, glow: 0.2, glitter: 3.0 },
-  sheer: { opacity: 0.2, glitter: 1.8 },
+  sheer: { opacity: 0.2, glitter: 0, rim: 0 },                              // v23: no glitter, no fresnel rim (ara-materials settings are preserved)
   wing: { glow: 0.9, opacity: 0.6, glitter: 1.8 },
   eye: { lid: 0xd8cdd6, iris: 0x8a9db0, irisInner: 0x6f8396, limbal: 0x26303c, sclera: 0xc4c8d2, irisAngle: 0.50, pupilAngle: 0.15 }, // identity lock: blue-grey
   hair: { tint: 0xe7e9f3, sheenColor: 0xe0e6ff, glitter: 0.35 },
@@ -126,7 +126,49 @@ function toPhysical(m, extra) {
   p.defines = { STANDARD: "", PHYSICAL: "" }; p.name = m.name; Object.assign(p, extra); p.needsUpdate = true; return p;
 }
 
+// v23: do NOT rebuild M_sheer / ara_sleeve_sheer. body.js already ran upgradeAraMaterials, which sets
+// the voile alpha/normal maps, iridescence, opacity (0.75 / phone 0.38) and colour 0xdcdcf4. Replacing
+// that material (v4 and earlier) dropped the sleeve fix. We keep the incoming material and only:
+//   - zero glitter / sparkle emissive (ara-materials uSparkStr, and we never add glitterPatch)
+//   - zero the look fresnel rim
+//   - fade alpha toward the sleeve hem. On the shipped tubes (body_3) UV.y is ~0.88 at the shoulder
+//     and ~1.0 at the hem (corr(v, worldY) ~= -0.98); the same layout is on sleeve_drape_L/R.
+//     Bodies hides those drape cards; we do not, and we never hide body_3 (the arm sleeves).
+function tuneSheer(m, T) {
+  if (!m) return m;
+  if (m.emissive) m.emissive.setHex(0x000000);
+  if ("emissiveIntensity" in m) m.emissiveIntensity = 0;
+  if (m.userData.araSheerTuned) {
+    if (m.userData.uSparkStr) m.userData.uSparkStr.value = 0;
+    if (m.userData.uRim) m.userData.uRim.value = 0;
+    if (m.userData.uGlit) m.userData.uGlit.value = 0;
+    return m;
+  }
+  m.userData.araSheerTuned = true;
+  m.transparent = true; m.depthWrite = false;
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : () => "";
+  m.customProgramCacheKey = () => prevKey() + "|sheerHemV23";
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(m, sh, r);
+    if (sh.uniforms.uSparkStr) { sh.uniforms.uSparkStr.value = 0; m.userData.uSparkStr = sh.uniforms.uSparkStr; }
+    if (sh.uniforms.uRim) { sh.uniforms.uRim.value = 0; m.userData.uRim = sh.uniforms.uRim; }
+    if (sh.uniforms.uGlit) { sh.uniforms.uGlit.value = 0; m.userData.uGlit = sh.uniforms.uGlit; }
+    if (sh.fragmentShader.includes("araSheerHem")) return;
+    if (!sh.vertexShader.includes("vSheerV")) {
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vSheerV;")
+        .replace("#include <uv_vertex>", "#include <uv_vertex>\nvSheerV = uv.y;");
+    }
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vSheerV;")
+      .replace("#include <alphamap_fragment>", `#include <alphamap_fragment>
+{ // araSheerHem: fade the voile toward the hem (UV.y -> 1). Arms (lower v) stay visible.
+  diffuseColor.a *= 1.0 - 0.88 * smoothstep(0.94, 0.999, vSheerV); }`);
+  };
+  m.needsUpdate = true;
+  return m;
+}
+
 function upgradeMaterial(m, phone, T) {
+
   const n = m.name || "";
   if (MAT_NAMES.skin.test(n)) {
     const p = toPhysical(m, { color: new THREE.Color(T.skin.tint), roughness: T.skin.roughness, metalness: 0,
@@ -146,12 +188,8 @@ function upgradeMaterial(m, phone, T) {
     return p;
   }
   if (MAT_NAMES.sheer.test(n)) {
-    const p = toPhysical(m, { iridescence: 0.9, iridescenceIOR: 1.3, iridescenceThicknessRange: [220, 600], roughness: 0.25,
-      sheen: phone ? 0 : 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xeef0ff), metalness: 0.1,
-      color: new THREE.Color(T.sheer.tint ?? 0xa9afd6), transparent: true, opacity: T.sheer.opacity, depthWrite: false, side: THREE.DoubleSide,
-      emissive: new THREE.Color(0x000000) });
-    glitterPatch(p, { glitter: T.sheer.glitter, density: 260, tint: 0xeef0ff, rim: 0.4, rimColor: 0xa9b8ff });
-    return p;
+    // v23: never replace this material (would drop ara-materials voile maps / opacity / colour).
+    return tuneSheer(m, T);
   }
   if (MAT_NAMES.wing.test(n)) {
     const p = toPhysical(m, { emissive: new THREE.Color(T.wing.glowColor ?? 0xd8dcff), emissiveMap: m.map || null, emissiveIntensity: T.wing.glow,
@@ -425,7 +463,7 @@ export const PRESETS = {
     skin: { tint: 0xf3f7ff, sheenColor: 0xd9e8ff, warm: 0xffd0c8, warmAmt: 0.05, glitter: 2.1, glitterTint: 0xe8f2ff },
     gown: { iridescence: 1.0, ior: 1.5, thick: [200, 1200], roughness: 0.22, metalness: 0.6, env: 3.6, tint: 0xbcc6ec,
       glow: 0.3, glowColor: 0xb4ccff, glitter: 4.5, density: 330, rim: 0.55, rimColor: 0x7aa8ff },
-    sheer: { opacity: 0.24, glitter: 2.6, tint: 0xbcd0ff },
+    sheer: { opacity: 0.24, glitter: 0, rim: 0, tint: 0xbcd0ff },            // v23: glitter/rim off; look no longer rebuilds M_sheer
     wing: { glow: 1.0, glowColor: 0xe4ecff, tint: 0xc8d6ff, rim: 1.2, rimColor: 0x6f9cff, opacity: 0.66, glitter: 2.4 },
     hair: { tint: 0xeef2fa, sheenColor: 0xdde8ff },
     bloom: { strength: 0.75, radius: 0.28, threshold: 0.95, phoneStrength: 0.55 },
@@ -552,6 +590,8 @@ export function detectTier() {
 }
 
 export function applyAraLook(stage, ara, opts = {}) {
+  const sheerQ = (typeof location !== "undefined" && new URLSearchParams(location.search).get("sheer")) || "";
+  const sheerFix = opts.sheerFix !== undefined ? opts.sheerFix : sheerQ !== "v4"; // ?sheer=v4: old look rebuild (A/B)
   const T = deepMerge(deepMerge(deepMerge({}, TUNING), PRESETS[opts.preset || "v2"] || {}), opts.tuning || {});
   const tier = !opts.tier || opts.tier === "auto" ? detectTier() : opts.tier, phone = tier === "phone";
   // Textures parity (Ian 11:03): one lighting set from textures-render-settings.md. Materials stay in ara-materials.js
@@ -647,12 +687,30 @@ export function applyAraLook(stage, ara, opts = {}) {
   root.traverse((o) => {
     if (!o.isMesh || o.userData.araLook) return;
     const orig = o.material; if ([].concat(orig).includes(hiddenMat)) return; const list = [].concat(orig);
-    const next = list.map((m) => { if (!m) return m; if (!swapped.has(m)) { const p = PARITY ? m : upgradeMaterial(m, phone, T); swapped.set(m, p); if (p !== m) created.push(p);
+    const next = list.map((m) => { if (!m) return m; if (!swapped.has(m)) {
+        const isSheer = MAT_NAMES.sheer.test(m.name || "");
+        let p;
+        if (isSheer && !sheerFix) {
+          // A/B: the pre-v23 rebuild (drops ara-materials voile, adds look glitter + rim 0.4)
+          p = toPhysical(m, { iridescence: 0.9, iridescenceIOR: 1.3, iridescenceThicknessRange: [220, 600], roughness: 0.25,
+            sheen: phone ? 0 : 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xeef0ff), metalness: 0.1,
+            color: new THREE.Color(T.sheer.tint ?? 0xa9afd6), transparent: true, opacity: T.sheer.opacity ?? 0.24, depthWrite: false, side: THREE.DoubleSide,
+            emissive: new THREE.Color(0x000000) });
+          glitterPatch(p, { glitter: 2.6, density: 260, tint: 0xeef0ff, rim: 0.4, rimColor: 0xa9b8ff });
+        } else {
+          p = PARITY ? m : upgradeMaterial(m, phone, T);
+          if (isSheer && sheerFix) p = tuneSheer(p, T);
+        }
+        swapped.set(m, p); if (p !== m) created.push(p);
         // face-max guard: clamp skin/hair sparkle (look-dev or ara-materials) so a flake can't exceed .95
         if (p && (MAT_NAMES.skin.test(p.name || "") || MAT_NAMES.hair.test(p.name || ""))) {
           const prevC = p.onBeforeCompile, prevK = p.customProgramCacheKey, prevPeak = p.userData.araLookPeak;
           capMaterialPeak(p, 0.95);
           if (p === m) undo.push(() => { p.onBeforeCompile = prevC; p.customProgramCacheKey = prevK; delete p.userData.araLookPeak; if (prevPeak !== undefined) p.userData.araLookPeak = prevPeak; p.needsUpdate = true; });
+        }
+        if (isSheer && p === m) {
+          const prevC = p.onBeforeCompile, prevK = p.customProgramCacheKey, prevTuned = p.userData.araSheerTuned;
+          undo.push(() => { p.onBeforeCompile = prevC; p.customProgramCacheKey = prevK; if (!prevTuned) delete p.userData.araSheerTuned; p.needsUpdate = true; });
         }
       } return swapped.get(m); });
     // hair cards whose COLOR_0 is a data channel (B3: rgba ~ (0,0,.18,0), strand/root data for a custom shader), not a
@@ -767,11 +825,11 @@ export function applyAraLook(stage, ara, opts = {}) {
         preset: opts.preset || 'v2', particles: { stars: stars.geometry.attributes.position.count, trails: trails.geometry.attributes.position.count, ribbons: ribbons ? ribbons.geometry.attributes.position.count : 0, orbs: orbs ? orbs.geometry.attributes.position.count : 0, bokeh: bokeh.geometry.attributes.position.count , veinNodes: veins ? veins.geometry.attributes.position.count : 0}, textures: [...new Set(tx)],
         bloom: bloom ? { s: bloom.strength, r: bloom.radius, t: bloom.threshold, res: bloom.resolution ? [bloom.resolution.x, bloom.resolution.y] : null } : null,
         toneMapping: renderer.toneMapping, exposure: renderer.toneMappingExposure, pixelRatio: renderer.getPixelRatio(),
-        floor: floor ? { variant: floor.variant, mirror: !!floor.mirror, bounce: !!floor.bounce } : null };
+        floor: floor ? { variant: floor.variant, mirror: !!floor.mirror, bounce: !!floor.bounce } : null, sheerFix };
     },
     revert() { dead = true; while (undo.length) undo.pop()(); if (sky) sky.dispose(); if (hdrTex) hdrTex.dispose(); if (envRT2) envRT2.dispose(); created.forEach((m) => m.dispose()); hiddenMat.dispose(); envRT.dispose(); bg.dispose(); dot.dispose(); disc.dispose();
       [stars, trails, bokeh, ribbons, orbs].forEach((p) => { if (p) { p.geometry.dispose(); p.material.dispose(); } }); },
   };
-  console.info("[look] Ara look", LOOK_VERSION, "preset", opts.preset || "v2", "applied, tier", tier);
+  console.info("[look] Ara look", LOOK_VERSION, "preset", opts.preset || "v2", "applied, tier", tier, "sheerFix", sheerFix);
   return handle;
 }
