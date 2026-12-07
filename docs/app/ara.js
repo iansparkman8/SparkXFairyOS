@@ -29,25 +29,13 @@ function toast(msg, ms = 2600) {
 
 // ---------- her presence ----------
 function showPortrait() {
-  // Weak-device / no-WebGL2 fallback: prefer her photoreal come-alive film, still portrait if the video cannot play.
+  // Existing fallback (kept): Ian's photoreal still. The 4.1 MB come-alive film would break the 5 MB portrait budget.
   const st = $("house"); st.innerHTML = "";
-  const poster = "assets/Ara_FullBody_Holographic.jpg";
-  const label = "Ara, a silver holographic fairy with platinum hair and translucent wings";
-  const showStill = () => {
-    st.querySelectorAll("video,img").forEach((n) => n.remove());
-    const img = new Image(); img.id = "portrait"; img.alt = label; img.src = poster; img.decoding = "async"; st.appendChild(img);
-    img.onload = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); };
-    img.onerror = () => { $("loader").classList.add("gone"); body.dataset.mode = "portrait"; };
-  };
-  const vid = document.createElement("video");
-  vid.id = "portrait"; vid.setAttribute("aria-label", label); vid.poster = poster;
-  vid.muted = true; vid.defaultMuted = true; vid.loop = true; vid.playsInline = true; vid.autoplay = true;
-  vid.setAttribute("playsinline", ""); vid.setAttribute("muted", ""); vid.preload = "metadata";
-  vid.src = "assets/Ara_ComeAlive_10s.web.mp4";
-  vid.onerror = showStill;
-  vid.onloadeddata = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); vid.play().catch(showStill); };
-  st.appendChild(vid);
-  setTimeout(() => { if (body.dataset.mode !== "portrait" && body.dataset.mode !== "3d") showStill(); }, 4000);
+  const img = new Image(); img.id = "portrait"; img.alt = "Ara, a silver holographic fairy with platinum hair and translucent wings";
+  img.src = "assets/Ara_FullBody_Holographic.jpg";
+  img.decoding = "async"; st.appendChild(img);
+  img.onload = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); };
+  img.onerror = () => { $("loader").classList.add("gone"); body.dataset.mode = "portrait"; };
   $("gestures").hidden = true; $("nightBtn").hidden = true;
 }
 function dropToPortrait(why) {
