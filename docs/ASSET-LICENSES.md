@@ -61,3 +61,5 @@ Verdict: **proven original.** The mesh is procedural geometry made by our own co
 | app/art/full-sm.webp | 720x1280 phone copy of the above | owned by Ian Sparkman, all rights reserved |
 | app/art/close-depth.png | depth map of the close-up, Depth Anything V2 Small (onnx-community/depth-anything-v2-small, model_quantized.onnx) run offline on CPU | model Apache-2.0; output derived from Ian's art |
 | app/art/full-depth.png | depth map of the full body, same model and run | model Apache-2.0; output derived from Ian's art |
+| app/art/full-mask.png | soft region mask of the full body (R hair, G wings, B gown/sleeves/legs, A arms/hands) for the v26 body-life warps; SlimSAM-77-uniform quantized ONNX (Xenova/slimsam-77-uniform) point prompts run offline on CPU with onnxruntime (MIT), then hand-drawn wing/arm/chest shapes and feathering | model Apache-2.0; output derived from Ian's art |
+| app/art/close-mask.png | soft region mask of the close-up (R hair, B neck/shoulder) built by hand from the depth map above plus a hand-drawn face ellipse | derived from Ian's art and the Apache-2.0 depth output |
