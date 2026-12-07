@@ -136,11 +136,11 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const anyAction = () => { for (const n in actions) { const a = actions[n]; if (a.isRunning() && a.getEffectiveWeight() > 0) return true; } return false; };
   const blinkL = "eyeBlinkLeft" in MI ? MI.eyeBlinkLeft : -1, blinkR = "eyeBlinkRight" in MI ? MI.eyeBlinkRight : -1;
   let blinkWait = 2.4 + Math.random() * 1.6, blinkPhase = -1, blinkW = 0;
-  let ext = null, extT = -1, level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
+  let ext = null, extT = -1, extFrames = 0, level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
 
   const clock = new THREE.Clock();
   function update() {
-    const dt = Math.min(clock.getDelta(), 0.05); t += dt;
+    const rawDt = clock.getDelta(); const dt = Math.min(rawDt, 0.05); t += rawDt;
     // The mixer only writes a face shape when the clips' blended value changes, so put back the clips' own last values
     // (not ours) before it runs; afterwards inf holds exactly what the clips say this frame.
     for (let k = 0; k < faces.length; k++) { const f = faces[k].morphTargetInfluences, c = clipVals[k]; for (let i = 0; i < c.length; i++) f[i] = c[i]; }
@@ -189,10 +189,10 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     if (gazeLog.length < 2400) gazeLog.push({ t, mood, yaw: hYaw, pitch: hPitch, roll: hRoll, eyeYaw: eYaw, eyePitch: ePitch });
     window.__araGazeLog = gazeLog;
     // lips from voice level
-    level += (levelT - level) * 0.35;
+    level += (levelT - level) * (1 - Math.exp(-8 * dt));
     if (face) {
       want.fill(0);
-      if (ext && t - extT < 0.25) {
+      if (ext && (extFrames > 0 || t - extT < 0.8)) { if (extFrames > 0) extFrames--;
         // Rapid R&D lip-sync: viseme weights estimated from the live voice spectrum (see ara.js meter()).
         const open = Math.min(1, level * 1.6);
         for (const k of vis) for (const [i, f] of route[k]) want[i] = Math.max(want[i], Math.min(0.95, (ext[k] || 0) * f * open));
@@ -204,13 +204,15 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
       for (const i of visIdx) { cur[i] += (want[i] - cur[i]) * 0.5; writeAll(i, cur[i]); }
       if (silIdx >= 0) { cur[silIdx] += (Math.max(0, 1 - level * 4) * 0.6 - cur[silIdx]) * 0.3; writeAll(silIdx, cur[silIdx]); }
       if ("viseme_rest" in MI) writeAll(MI.viseme_rest, 0);
-      smile += (smileT - smile) * 0.08; if (smileIdx >= 0) writeAll(smileIdx, Math.max(inf[smileIdx], smile));
+      smile += (smileT - smile) * (1 - Math.exp(-5 * dt)); if (smileIdx >= 0) writeAll(smileIdx, Math.max(inf[smileIdx], smile));
       for (const i of MAXED) writeAll(i, Math.max(inf[i], 0)); // we drive none of these today; the clip's value always survives
       // Blink cadence (~every 3–5 s, ~0.28 s close/open). max() with the clip so idle_breathe / smile_warm blinks still show.
       if (blinkL >= 0 || blinkR >= 0) {
-        if (blinkPhase < 0) { blinkWait -= dt; if (blinkWait <= 0) { blinkPhase = 0; blinkWait = 3.2 + Math.random() * 2.4; } }
+        // Cap the close/open step so a hitch or a slow frame cannot skip the whole blink.
+        const bdt = Math.min(dt, 0.05);
+        if (blinkPhase < 0) { blinkWait -= rawDt; if (blinkWait <= 0) { blinkPhase = 0; blinkWait = 3.2 + Math.random() * 2.4; } }
         if (blinkPhase >= 0) {
-          blinkPhase += dt / 0.28;
+          blinkPhase += bdt / 0.28;
           const x = blinkPhase;
           blinkW = x < 0.35 ? x / 0.35 : x < 0.5 ? 1 : x < 1 ? 1 - (x - 0.5) / 0.5 : 0;
           if (x >= 1) { blinkPhase = -1; blinkW = 0; }
@@ -231,7 +233,7 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     play, stopLoop, update, weightOf, get current() { return current ? current.getClip().name : null; },
     setCamera(c) { camera = c; },
     setLevel(v) { levelT = Math.max(0, Math.min(1, v || 0)); },
-    setVisemes(w) { ext = w; extT = t; if (window.__araLipProbe) window.__araLipProbe(w, inf.slice ? Array.from(inf) : null); },
+    setVisemes(w) { ext = w; extT = t; extFrames = 8; if (window.__araLipProbe) window.__araLipProbe(w, inf.slice ? Array.from(inf) : null); },
     visemeKeys: vis, visemeMorphs: Object.fromEntries(Object.entries(route).map(([k, a]) => [k, a.map(([i]) => Object.keys(MI).find((n) => MI[n] === i))])),
     setSmile(v) { smileT = Math.max(0, Math.min(1, v)); },
     setPointer() { /* no-op: pointer must not drive her head */ },
