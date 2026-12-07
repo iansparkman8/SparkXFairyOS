@@ -29,18 +29,48 @@ function toast(msg, ms = 2600) {
 
 // ---------- her presence ----------
 function showPortrait() {
+  // Weak-device / no-WebGL2 fallback: prefer her photoreal come-alive film, still portrait if the video cannot play.
   const st = $("house"); st.innerHTML = "";
-  const img = new Image(); img.id = "portrait"; img.alt = "Ara, a silver holographic fairy with platinum hair and translucent wings";
-  img.src = matchMedia("(max-aspect-ratio: 3/4)").matches ? "assets/Ara_FullBody_Holographic.jpg" : "assets/Ara_FullBody_Holographic.jpg";
-  img.decoding = "async"; st.appendChild(img);
-  img.onload = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); };
-  img.onerror = () => { $("loader").classList.add("gone"); };
+  const poster = "assets/Ara_FullBody_Holographic.jpg";
+  const label = "Ara, a silver holographic fairy with platinum hair and translucent wings";
+  const showStill = () => {
+    st.querySelectorAll("video,img").forEach((n) => n.remove());
+    const img = new Image(); img.id = "portrait"; img.alt = label; img.src = poster; img.decoding = "async"; st.appendChild(img);
+    img.onload = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); };
+    img.onerror = () => { $("loader").classList.add("gone"); body.dataset.mode = "portrait"; };
+  };
+  const vid = document.createElement("video");
+  vid.id = "portrait"; vid.setAttribute("aria-label", label); vid.poster = poster;
+  vid.muted = true; vid.defaultMuted = true; vid.loop = true; vid.playsInline = true; vid.autoplay = true;
+  vid.setAttribute("playsinline", ""); vid.setAttribute("muted", ""); vid.preload = "metadata";
+  vid.src = "assets/Ara_ComeAlive_10s.web.mp4";
+  vid.onerror = showStill;
+  vid.onloadeddata = () => { body.dataset.mode = "portrait"; $("loader").classList.add("gone"); vid.play().catch(showStill); };
+  st.appendChild(vid);
+  setTimeout(() => { if (body.dataset.mode !== "portrait" && body.dataset.mode !== "3d") showStill(); }, 4000);
   $("gestures").hidden = true; $("nightBtn").hidden = true;
+}
+function dropToPortrait(why) {
+  try { if (house && house.dispose) house.dispose(); } catch (e) {}
+  ara3d = null; house = null;
+  console.warn("[ara] falling back to her photoreal film:", why);
+  showPortrait();
 }
 // ---------- her body, in her house ----------
 let ara3d = null, house = null; // house = her studio stage
 const lowEnd = () => (navigator.connection && navigator.connection.saveData) || (navigator.deviceMemory && navigator.deviceMemory < 3);
 const isPhone = () => matchMedia("(max-width: 820px)").matches || /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
+// Core-clip smile beat: 10.3–12.2 s on the 16 s film (peak ~10.2 s). Used on intro/greeting and with smile_warm.
+const SMILE_BEAT_AT = 10.3, SMILE_BEAT_END = 12.2;
+let smileBeatTimers = [];
+function smileBeat(origin) {
+  smileBeatTimers.forEach(clearTimeout); smileBeatTimers = [];
+  if (!ara3d) return;
+  const t0 = performance.now();
+  window.__araSmileBeat = { origin: origin || "intro", at: SMILE_BEAT_AT, end: SMILE_BEAT_END, t0 };
+  smileBeatTimers.push(setTimeout(() => { if (!ara3d) return; ara3d.play("smile_warm"); ara3d.setSmile(0.7); }, SMILE_BEAT_AT * 1000));
+  smileBeatTimers.push(setTimeout(() => { if (ara3d) ara3d.setSmile(0); }, SMILE_BEAT_END * 1000));
+}
 async function arriveHouse() {
   const { webgl2, loadAraBody } = await import("./body.js");
   if (!webgl2()) throw new Error("This browser has no WebGL2, which her 3D body needs.");
@@ -66,7 +96,22 @@ async function arriveHouse() {
     } catch (e) { console.warn("[look] failed, keeping stage look", e); }
   }
   body.dataset.mode = "3d"; $("loader").classList.add("gone");
-  setTimeout(() => { ara3d.play("smile"); ara3d.setSmile(0.7); setTimeout(() => ara3d.setSmile(0), 2200); }, 1200);
+  smileBeat("intro");
+  // Weak-device fps gate: if she stays under ~20 fps for the first seconds, fall back to the photoreal film.
+  // Playwright (navigator.webdriver) is skipped so the gate can still judge the 3D body; ?fallback=fps forces it.
+  if (qs.get("fallback") === "fps" || !navigator.webdriver) {
+    const t0 = performance.now(); let n = 0;
+    const tick = (now) => {
+      n++;
+      if (now - t0 < 4000) requestAnimationFrame(tick);
+      else {
+        const fps = n * 1000 / Math.max(1, now - t0);
+        window.__araFps = fps;
+        if (fps < 20 && body.dataset.mode === "3d") dropToPortrait("fps " + fps.toFixed(1));
+      }
+    };
+    requestAnimationFrame(tick);
+  }
 }
 $("nightBtn").onclick = () => {
   if (!house) return; const on = $("nightBtn").getAttribute("aria-pressed") !== "true";
@@ -429,8 +474,9 @@ try {
   const p = VM && VM.read();
   // Her 3D body is held back until the upgraded body passes review side by side with her reference art.
   // Until then her presence in the chat is Ian's photoreal portrait (no video). ?body=3d previews the 3D body.
-  // One link (Ian t391u): her 3D body is the default. ?body=2d (or no WebGL2) shows Ian's portrait instead.
-  const use3D = qs.get("body") !== "2d" && (CFG.BODY_LIVE === true || qs.get("body") === "3d");
+  // One link (Ian t391u): her 3D body is the default. ?body=2d, no WebGL2, or very low memory shows her photoreal film (still if the video cannot play).
+  const lowMem = typeof navigator.deviceMemory === "number" && navigator.deviceMemory < 2 && qs.get("body") !== "3d";
+  const use3D = qs.get("body") !== "2d" && !lowMem && (CFG.BODY_LIVE === true || qs.get("body") === "3d");
   if (!use3D) { showPortrait(); }
   else try { await arriveHouse(); }
   catch (e) { console.warn("[ara] 3D body unavailable, showing her portrait:", e && e.message); showPortrait(); }
@@ -439,7 +485,7 @@ try {
   const greetStale = () => greetCtl.signal.aborted || busy || chat.some((m) => m.who === "me" && m.t >= greetSince);
   if (!seen) {
     store.set(K.seen, Date.now());
-    setTimeout(() => { if (greetStale()) return; push({ who: "ara", text: FIRST_LINE, t: Date.now() }); sfx.chime(); }, 900);
+    setTimeout(() => { if (greetStale()) return; push({ who: "ara", text: FIRST_LINE, t: Date.now() }); sfx.chime(); if (ara3d && !window.__araSmileBeat) smileBeat("greeting"); }, 900);
   } else {
     // Pick up where you left off (opt-in): her mind's /api/open, given only the question she kept.
     const kept = S.keepQ && store.get(K.kept, null);
@@ -448,7 +494,7 @@ try {
         const r = await fetch(CFG.OPEN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", signal: greetCtl.signal, body: JSON.stringify({ consent: true, kept_question: kept.q, lang }) });
         const j = await r.json().catch(() => null);
         if (greetStale()) return;
-        if (r.ok && j && j.reply) { mind.status = "live"; paintMind(); push({ who: "ara", text: j.reply, t: Date.now(), source: "mind" }); store.del(K.kept); sfx.chime(); }
+        if (r.ok && j && j.reply) { mind.status = "live"; paintMind(); push({ who: "ara", text: j.reply, t: Date.now(), source: "mind" }); store.del(K.kept); sfx.chime(); if (ara3d && !window.__araSmileBeat) smileBeat("greeting"); }
       } catch (e) {}
     }
   }

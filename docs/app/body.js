@@ -1,7 +1,7 @@
 // Ara's real-time 3D body: her rigged glTF (67 bones, 11 motion clips, 8 face shapes: 7 visemes + smile).
 // This module loads and animates her; Ara's House (../house/house-embed.js) is the room she lives in and renders her.
 // Live layers on top of her clips every frame: breathing, head look-at toward her guest, lip motion from voice level,
-// smile shape, and her own spotlight with a red glow at her feet. Honest limit: the rig has no eyelids, so no blink.
+// smile shape, a blink cadence on the eyeBlink morphs, and her own spotlight with a red glow at her feet.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { upgradeAraMaterials } from "./ara-materials.js";
@@ -118,6 +118,8 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   const restPose = poseBones.map((b) => [b.position.clone(), b.quaternion.clone(), b.scale.clone()]);
   const mixPose = restPose.map(([p, q, s]) => [p.clone(), q.clone(), s.clone()]);
   const anyAction = () => { for (const n in actions) { const a = actions[n]; if (a.isRunning() && a.getEffectiveWeight() > 0) return true; } return false; };
+  const blinkL = "eyeBlinkLeft" in MI ? MI.eyeBlinkLeft : -1, blinkR = "eyeBlinkRight" in MI ? MI.eyeBlinkRight : -1;
+  let blinkWait = 2.4 + Math.random() * 1.6, blinkPhase = -1, blinkW = 0;
   let ext = null, extT = -1, level = 0, levelT = 0, smile = 0, smileT = 0, vi = 0, vclock = 0, glow = 0, glowT = 0, listening = false, t = 0;
 
   const clock = new THREE.Clock();
@@ -163,6 +165,18 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
       if ("viseme_rest" in MI) writeAll(MI.viseme_rest, 0);
       smile += (smileT - smile) * 0.08; if (smileIdx >= 0) writeAll(smileIdx, Math.max(inf[smileIdx], smile));
       for (const i of MAXED) writeAll(i, Math.max(inf[i], 0)); // we drive none of these today; the clip's value always survives
+      // Blink cadence (~every 3–5 s, ~0.28 s close/open). max() with the clip so idle_breathe / smile_warm blinks still show.
+      if (blinkL >= 0 || blinkR >= 0) {
+        if (blinkPhase < 0) { blinkWait -= dt; if (blinkWait <= 0) { blinkPhase = 0; blinkWait = 3.2 + Math.random() * 2.4; } }
+        if (blinkPhase >= 0) {
+          blinkPhase += dt / 0.28;
+          const x = blinkPhase;
+          blinkW = x < 0.35 ? x / 0.35 : x < 0.5 ? 1 : x < 1 ? 1 - (x - 0.5) / 0.5 : 0;
+          if (x >= 1) { blinkPhase = -1; blinkW = 0; }
+        }
+        if (blinkL >= 0) writeAll(blinkL, Math.max(inf[blinkL], blinkW));
+        if (blinkR >= 0) writeAll(blinkR, Math.max(inf[blinkR], blinkW));
+      }
     }
     if (jaw && level > 0.02) jaw.rotateX(level * 0.1);
     glow += (glowT - glow) * 0.06; glowT *= 0.985;
@@ -172,13 +186,20 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   }
 
   return {
-    root, mixer, clips: Object.keys(actions), hostUpdates: true, hasBlink: !!(actions.idle_float || actions.idle_breathe), height: H,
+    root, mixer, clips: Object.keys(actions), hostUpdates: true, hasBlink: blinkL >= 0 || blinkR >= 0 || !!(actions.idle_float || actions.idle_breathe), height: H,
     play, stopLoop, update, weightOf, get current() { return current ? current.getClip().name : null; },
     setCamera(c) { camera = c; },
     setLevel(v) { levelT = Math.max(0, Math.min(1, v || 0)); },
     setVisemes(w) { ext = w; extT = t; if (window.__araLipProbe) window.__araLipProbe(w, inf.slice ? Array.from(inf) : null); },
     visemeKeys: vis, visemeMorphs: Object.fromEntries(Object.entries(route).map(([k, a]) => [k, a.map(([i]) => Object.keys(MI).find((n) => MI[n] === i))])),
     setSmile(v) { smileT = Math.max(0, Math.min(1, v)); },
+    setPointer(x, y) { ptr.x = +x || 0; ptr.y = +y || 0; },
+    faceState() {
+      const morphs = {};
+      if (face) { const d = face.morphTargetDictionary, infs = face.morphTargetInfluences;
+        for (const n of ["smile", "eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "viseme_aa", "viseme_AA", "viseme_E", "viseme_EE", "viseme_O", "viseme_OO"]) if (n in d) morphs[n] = infs[d[n]]; }
+      return { smile, blink: blinkW, level, look: { x: look.x, y: look.y }, chest: chest ? chest.rotation.x : 0, headY: head ? head.rotation.y : 0, neckY: neck ? neck.rotation.y : 0, jawX: jaw ? jaw.rotation.x : 0, morphs };
+    },
     lightPulse() { glowT = 1; },
     setListening(v) { listening = !!v; }
   };

@@ -2,11 +2,11 @@
 // v1 face fix: a soft camera-following face key + brighter cool hemisphere so her face reads pale and lit from the
 // front (the overhead spot alone left it near-black on phone); no red ground bounce on skin; the big aura is off the
 // bloom layer (its blurred low mips drew a blocky grid behind her); a darker, cleaner starfield backdrop.
-// v2: no red floor — she floats on the starfield like the reference; the body's red foot-glow is turned into a faint
-// cool glow; glitter-only bloom: ara-materials' sparkle term (and only that) reaches the bloom pass.
+// v2: no red floor (later restored: identity lock needs a red floor plus spotlight on the starfield);
+// glitter-only bloom: ara-materials' sparkle term (and only that) reaches the bloom pass.
 // Fixes: bloom no longer washes her skin and gown (selective UnrealBloom + higher
 // threshold, lower strength); tight hero framing on phone (no wing-width push-back);
-// warm overhead spotlight with the existing cool rim (v2: the red floor is gone).
+// warm overhead spotlight with the existing cool rim, and a soft red floor under her feet.
 // Phone: no shadows, no antialias, half-res bloom, fewer stars — 30 fps budget.
 // Body geometry and textures are not changed here. three.js r186 (MIT).
 import * as THREE from "three";
@@ -70,14 +70,13 @@ export function mountStage(container, ara, { hd = true } = {}) {
   rimV.position.set(-1.6, H + 0.6, -1.5); rimV.target.position.set(0, H * 0.75, 0); scene.add(rimV, rimV.target);
 
   scene.add(ara.root);
-  // No floor: the body's red foot-glow (additive disc from body.js) becomes a faint cool glow under her feet.
-  ara.root.traverse((o) => {
-    const m = o.isMesh && !Array.isArray(o.material) ? o.material : null;
-    if (m && o.geometry && o.geometry.type === "CircleGeometry" && m.blending === THREE.AdditiveBlending) {
-      m.map = radialTex([[0, "rgba(200,215,255,.5)"], [0.5, "rgba(150,165,255,.16)"], [1, "rgba(0,0,0,0)"]]);
-      m.color.setScalar(0.3); m.needsUpdate = true; o.scale.setScalar(0.75);
-    }
-  });
+  // Identity lock: a tasteful red floor under the spotlight, on the starfield. Stage v2 recoded the body's
+  // foot-glow as a cool disc and dropped the floor; Ian's lock needs the red floor back. Soft radial falloff,
+  // no extra bounce light onto her skin. The body's own additive red foot-glow in body.js is left as authored.
+  const floorTex = radialTex([[0, "rgba(160,16,36,.50)"], [0.38, "rgba(90,8,20,.22)"], [0.72, "rgba(40,0,8,.06)"], [1, "rgba(0,0,0,0)"]], 256);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(2.35, 64), new THREE.MeshBasicMaterial({ map: floorTex, transparent: true, depthWrite: false, opacity: 0.8 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = 0.002; floor.name = "ara_red_floor"; floor.renderOrder = -1;
+  scene.add(floor);
   // Some shipped GLBs carry broken morph-target normals on one half of the face (her left half and neck went dark as
   // soon as a face shape was active, even under a front light). Expressions are small, so light the base normals.
   ara.root.traverse((o) => { if (o.isMesh && o.geometry.morphAttributes.normal && [].concat(o.material).some((m) => m && m.name === "M_skin")) delete o.geometry.morphAttributes.normal; });
@@ -213,11 +212,13 @@ export function mountStage(container, ara, { hd = true } = {}) {
     frame(w, h);
   }
   resize(); addEventListener("resize", resize);
-  let dimT = 1, dim = 1, night = false, t = 0;
+  let dimT = 1, dim = 1, night = false, t = 0, running = true, fpsFrames = 0, fpsWin = 0, fps = 0;
   const timer = new THREE.Timer();
   (function tick(ts) {
+    if (!running) return;
     requestAnimationFrame(tick); if (document.hidden) return;
     timer.update(ts); const dt = Math.min(timer.getDelta(), 0.05); t += dt;
+    fpsFrames++; fpsWin += dt; if (fpsWin >= 0.5) { fps = fpsFrames / fpsWin; fpsFrames = 0; fpsWin = 0; }
     ara.update();
     layers[0].rotation.y += dt * 0.004; layers[1].rotation.y += dt * 0.008; layers[2].rotation.y += dt * 0.03;
     dim += (dimT - dim) * 0.05; renderer.toneMappingExposure = EXPO * dim * (night ? 0.8 : 1);
@@ -233,9 +234,14 @@ export function mountStage(container, ara, { hd = true } = {}) {
   })();
   ara.setCamera(camera);
   return {
-    camera, renderer, composer: finalComposer, bloom: bloomPass,
+    camera, renderer, composer: finalComposer, bloom: bloomPass, floor,
     setDim(on) { dimT = on ? 0.45 : 1; },
     setNight(on) { night = !!on; rim.intensity = night ? 8 : (hd ? 6.5 : 5); key.intensity = night ? (hd ? 6.5 : 5) : (hd ? 9 : 7); face.intensity = (night ? 0.75 : 1) * (hd ? 1.5 : 1.8); bloomPass.strength = night ? (hd ? 0.34 : 0.26) : bloomStrength; },
-    get state() { return { tris: renderer.info.render.triangles, draws: renderer.info.render.calls }; }
+    get state() { return { tris: renderer.info.render.triangles, draws: renderer.info.render.calls, fps }; },
+    dispose() {
+      running = false;
+      try { renderer.dispose(); } catch (e) {}
+      try { canvas.remove(); } catch (e) {}
+    }
   };
 }
