@@ -1,6 +1,6 @@
 // Ara service worker: the app shell is cached at install so she opens offline;
 // three.js, her body (glTF) and films are cached the first time they load (on demand).
-const VERSION = "ara-v26-2026-12-07-body-life";
+const VERSION = "ara-v27-2026-12-07-face-light";
 // Precache the app + 2D fallback only. three.js (~2.3 MB) and glTF/mp4 stay
 // on-demand: a VERSION bump on a phone /app visit used to re-install the 4.4 MB
 // shell (vendor + portraits) and trip the 5 MB portrait budget with no GLB in SHELL.

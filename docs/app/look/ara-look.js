@@ -119,6 +119,19 @@ function capMaterialPeak(mat, peak = 0.95) {
   return mat;
 }
 
+// v26 light: platinum hair currently reads hue 242-245 (past blue toward violet) under the centred
+// key. Multiply colour/sheen by a pale cyan-neutral tint so the measured hair crop lands at 236-240
+// / sat ~.12. Hair materials only (not scalp, not the flower accent, not skin or gown).
+function tuneHairHue(m) {
+  if (!m || m.userData.araHairHue || /Scalp|Flower/i.test(m.name || "")) return m;
+  m.userData.araHairHue = true;
+  const mul = new THREE.Color(0xf5fbf8); // pale cyan-neutral, never lavender
+  if (m.color) { m.userData.araHairCol0 = m.color.clone(); m.color.multiply(mul); }
+  if (m.sheenColor) { m.userData.araHairSheen0 = m.sheenColor.clone(); m.sheenColor.multiply(mul); }
+  m.needsUpdate = true;
+  return m;
+}
+
 function toPhysical(m, extra) {
   if (m.isMeshPhysicalMaterial) { const p = m.clone(); Object.assign(p, extra); p.name = m.name; return p; }
   const p = new THREE.MeshPhysicalMaterial();
@@ -645,7 +658,7 @@ export function applyAraLook(stage, ara, opts = {}) {
   let key, rimL, rimR, hemi, back = null, face = null; // (v4 fix: back/face were undeclared under PARITY -> ReferenceError at the handle)
   if (PARITY) {
     // Textures light rig (metres, Y-up). Identity lock: a modest spotlight so the red floor still reads.
-    key = new THREE.DirectionalLight(0xf2eeff, 1.3); key.position.set(1.2, 2.5, 2.5); key.target.position.set(0, H * 0.62, 0);
+    key = new THREE.DirectionalLight(0xf2eeff, 4.36); key.position.set(0, 2.5, 2.5); key.target.position.set(0, H * 0.62, 0);
     if (!phone) { key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.camera.near = 0.3; key.shadow.camera.far = 12; }
     key.userData.araLook = true; rig.add(key, key.target);
     rimL = new THREE.DirectionalLight(0x9fb4ff, 3.2); rimL.position.set(-2.5, 1.5, -2); rimL.userData.araLook = true; rig.add(rimL);
@@ -702,11 +715,20 @@ export function applyAraLook(stage, ara, opts = {}) {
           if (isSheer && sheerFix) p = tuneSheer(p, T);
         }
         swapped.set(m, p); if (p !== m) created.push(p);
-        // face-max guard: clamp skin/hair sparkle (look-dev or ara-materials) so a flake can't exceed .95
-        if (p && (MAT_NAMES.skin.test(p.name || "") || MAT_NAMES.hair.test(p.name || ""))) {
+        // face-max / gown-max guard: clamp skin, hair, and gown so a flake or chest specular can't exceed .95
+        // (v26 centred key made the desktop gown chest highlight reach .983).
+        if (p && (MAT_NAMES.skin.test(p.name || "") || MAT_NAMES.hair.test(p.name || "") || MAT_NAMES.gown.test(p.name || ""))) {
           const prevC = p.onBeforeCompile, prevK = p.customProgramCacheKey, prevPeak = p.userData.araLookPeak;
           capMaterialPeak(p, 0.95);
           if (p === m) undo.push(() => { p.onBeforeCompile = prevC; p.customProgramCacheKey = prevK; delete p.userData.araLookPeak; if (prevPeak !== undefined) p.userData.araLookPeak = prevPeak; p.needsUpdate = true; });
+        }
+        if (p && MAT_NAMES.hair.test(p.name || "")) {
+          const col0 = p.color ? p.color.clone() : null, sh0 = p.sheenColor ? p.sheenColor.clone() : null, wasHue = p.userData.araHairHue;
+          tuneHairHue(p);
+          if (p.userData.araHairHue && !wasHue) undo.push(() => {
+            if (col0) p.color.copy(col0); if (sh0 && p.sheenColor) p.sheenColor.copy(sh0);
+            delete p.userData.araHairHue; delete p.userData.araHairCol0; delete p.userData.araHairSheen0; p.needsUpdate = true;
+          });
         }
         if (isSheer && p === m) {
           const prevC = p.onBeforeCompile, prevK = p.customProgramCacheKey, prevTuned = p.userData.araSheerTuned;
