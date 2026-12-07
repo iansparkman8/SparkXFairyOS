@@ -12,9 +12,10 @@ const ART = {
   close: { W: 1008, H: 1792, face: [560, 900], faceTop: 380, head: [12, 7], sag: 0.45, open: 1.05,
     eyeL: { c: [395, 725], r: [90, 34], a: 14 }, eyeR: { c: [772, 803], r: [82, 32], a: 12 }, mouth: { c: [517, 1104], r: [133, 24], a: 11.3 },
     cheekL: [330, 900, 120, 90], cheekR: [760, 960, 110, 90], cheekLift: 9 },
-  full: { W: 1008, H: 1792, face: [470, 290], faceTop: 170, head: [9, 5], sag: 0.6, open: 0.9,
-    eyeL: { c: [437, 282], r: [12, 6], a: -25 }, eyeR: { c: [495, 256], r: [12, 6], a: -25 }, mouth: { c: [477, 308], r: [10, 3.5], a: -15 },
-    cheekL: [440, 300, 14, 10], cheekR: [500, 288, 14, 10], cheekLift: 1.5 }
+  // full body: landmarks measured by hand on 7x crops of Ara_FullBody_Holographic.jpg (corners, lid lines, iris, lip parting)
+  full: { W: 1008, H: 1792, face: [470, 290], faceTop: 170, head: [9, 5], sag: 0.0, open: 1.8,
+    eyeL: { c: [438, 282], r: [12.5, 6.5], a: -19 }, eyeR: { c: [496, 255], r: [18, 7.5], a: -25 }, mouth: { c: [477.5, 309.5], r: [12.1, 2.3], a: -23.6 },
+    cheekL: [446, 298, 10, 8], cheekR: [505, 281, 11, 8], cheekLift: 1.3 }
 };
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -42,11 +43,11 @@ vec2 eye(vec2 ip, vec4 E, float ang, float b, float soft, inout float sh){
   if (e.y > y0 && e.y < lid) ny = mix(y0, top, (e.y - y0) / max(lid - y0, 1e-3));
   else if (e.y > ll && e.y < yb) ny = mix(h, yb, (e.y - ll) / max(yb - ll, 1e-3));
   e.y = mix(e.y, ny, wx);
-  float dl = (q.y / E.w) - lid; sh *= 1.0 - 0.35 * b * wx * exp(-dl * dl / 0.02);
+  float dl = (q.y / E.w) - lid, lw = max(0.02, 1.0 / (E.w * E.w)); sh *= 1.0 - 0.35 * b * wx * exp(-dl * dl / lw);
   return E.xy + rot(ang) * (e * E.zw);
 }
 // Mouth: lips + jaw on a smooth field that follows the art's curved parting; the gap shows a painted inner mouth.
-vec2 mouth(vec2 ip, inout float sh, inout vec4 inner){
+vec2 mouth(vec2 ip, inout float sh, inout vec4 inner, inout float gb){
   vec2 q = rot(-uAng.z) * (ip - uMouth.xy); vec2 e = q / uMouth.zw;
   if (abs(e.x) > 3.0 || e.y < -5.0 || e.y > 10.0) return ip;
   float ypt = uSag * clamp(1.0 - e.x * e.x, 0.0, 1.0); e.y -= ypt;
@@ -64,12 +65,15 @@ vec2 mouth(vec2 ip, inout float sh, inout vec4 inner){
   if (uOpen > 0.02 && e.y > yu && e.y < yl) {
     sy = 0.0;
     float gh = max(yl - yu, 0.0), g = clamp((e.y - yu) / max(gh, 1e-3), 0.0, 1.0);
-    float edge = smoothstep(0.0, 0.16, e.y - yu) * smoothstep(0.0, 0.22, yl - e.y) * smoothstep(0.0, 0.04, gh);
+    float px1 = 1.2 / uMouth.w; // keep the lip edges at least ~1 art px soft (small full-body mouth)
+    float edge = smoothstep(0.0, max(0.16, px1), e.y - yu) * smoothstep(0.0, max(0.22, px1 * 1.3), yl - e.y) * smoothstep(0.0, max(0.04, px1), gh);
     float tb = smoothstep(0.42, 0.12, g) * smoothstep(0.25, 0.7, gh) * (1.0 - 0.6 * uRound) * smoothstep(1.0, 0.4, ax);
     float tg = smoothstep(0.55, 1.0, g) * smoothstep(0.6, 1.2, gh) * 0.6;
+    float big = smoothstep(3.0, 7.0, gh * uMouth.w); tb *= big; tg *= big; // gap under ~3 art px: no teeth/tongue stripes (they alias into a zipper)
     vec3 c = mix(vec3(0.16, 0.09, 0.17), vec3(0.66, 0.64, 0.72), tb);
     c = mix(c, vec3(0.42, 0.20, 0.30), tg) * (0.55 + 0.45 * smoothstep(1.0, 0.2, ax));
-    inner = vec4(c, edge);
+    c = mix(vec3(0.34, 0.19, 0.25), c, big); // a small parting reads as shaded lip, not a black slash
+    inner = vec4(c, edge); gb = 1.0; // the stretched parting row is sampled soft (no stair-step on small mouths)
   }
   sy += uSmile * 0.75 * smoothstep(0.3, 1.05, ax) * smoothstep(2.2, 1.0, ax) * exp(-e.y * e.y / 6.0);
   float ypt2 = uSag * clamp(1.0 - e.x * e.x, 0.0, 1.0);
@@ -93,13 +97,13 @@ void main(){
   ip = anc + rot(uTilt) * (ip - anc) / (1.0 + uBreath);   // breathing + sway about her base
   float d0 = dep(ip); vec2 p1 = ip - uHead * (d0 - 0.62);
   float d1 = dep(p1); ip = ip - uHead * (d1 - 0.62);
-  float sh = 1.0; vec4 inner = vec4(0.0);
+  float sh = 1.0, gb = 0.0; vec4 inner = vec4(0.0);
   ip = cheek(ip, uCheekL); ip = cheek(ip, uCheekR);
-  ip = mouth(ip, sh, inner);
+  ip = mouth(ip, sh, inner, gb);
   ip = eye(ip, uEyeL, uAng.x, uBlink.x, uSoft, sh);
   ip = eye(ip, uEyeR, uAng.y, uBlink.y, uSoft, sh);
   vec2 cuv = clamp(tuv(ip), 0.0, 1.0);
-  vec3 col = texture2D(tCol, cuv).rgb * sh;
+  vec3 col = (gb > 0.0 ? texture2D(tCol, cuv, 2.0).rgb : texture2D(tCol, cuv).rgb) * sh;
   col = mix(col, inner.rgb, inner.a);
   vec3 blur = texture2D(tCol, cuv, 4.0).rgb;
   float L = dot(col, vec3(0.299, 0.587, 0.114)), Lb = dot(blur, vec3(0.299, 0.587, 0.114));
