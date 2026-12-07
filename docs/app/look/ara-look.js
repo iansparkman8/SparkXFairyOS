@@ -387,6 +387,13 @@ export function detectTier() {
 export function applyAraLook(stage, ara, opts = {}) {
   const T = deepMerge(deepMerge(deepMerge({}, TUNING), PRESETS[opts.preset || "v2"] || {}), opts.tuning || {});
   const tier = !opts.tier || opts.tier === "auto" ? detectTier() : opts.tier, phone = tier === "phone";
+  // Textures parity (Ian 11:03): one lighting set from textures-render-settings.md. Materials stay in ara-materials.js
+  // (tuned under ACES 0.78 / RoomEnvironment 0.22). No dikhololo HDRI. Bloom desktop-only. Iris is painted on M_skin.
+  const PARITY = opts.parity !== false;
+  if (PARITY) {
+    T.toneMapping = "aces"; T.exposure = 0.78; T.envIntensity = 0.22;
+    T.bloom = Object.assign({}, T.bloom, { strength: 0.42, radius: 0.45, threshold: 0.93, phoneStrength: 0 });
+  }
   const { renderer, composer, bloom, camera } = stage; const root = ara.root;
   let scene = root; while (scene.parent) scene = scene.parent;
   const H = ara.height || stage.height || 1.7;
@@ -414,7 +421,7 @@ export function applyAraLook(stage, ara, opts = {}) {
     if (dead) return t.dispose(); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; sky = t;
     scene.background = t; scene.backgroundIntensity = T.sky.intensity;
   }).catch((e) => console.warn("[look] sky fallback", e));
-  if (opts.hdri !== false) new HDRLoader().loadAsync(ENV_BASE + T.hdri.file).then((t) => {
+  if (opts.hdri !== false && !PARITY) new HDRLoader().loadAsync(ENV_BASE + T.hdri.file).then((t) => {
     if (dead) return t.dispose(); t.mapping = THREE.EquirectangularReflectionMapping; hdrTex = t;
     envRT2 = makeEnv(renderer, phone, t, T.hdri.intensity, T.envPanels); scene.environment = envRT2.texture;
   }).catch((e) => console.warn("[look] hdri fallback", e));
@@ -428,11 +435,25 @@ export function applyAraLook(stage, ara, opts = {}) {
   scene.traverse((o) => { if (o.isMesh && !o.userData.araLook && !underAra(o) && [].concat(o.material).some((m) => m && m.blending === THREE.AdditiveBlending)) set(o, "visible", false); });
   const rig = new THREE.Group(); rig.name = "ara_look_rig"; rig.userData.araLook = true;
   const P = (p) => new THREE.Vector3(p[0] * H, p[1] * H, p[2] * H);
-  const spot = (cfg, angle, pen) => { const l = new THREE.SpotLight(cfg.color, cfg.intensity, 12, angle, pen, 1.6); l.position.copy(P(cfg.pos)); l.target.position.set(0, H * 0.72, 0); l.userData.araLook = true; rig.add(l, l.target); return l; };
-  const key = spot(T.key, 0.42, 0.8); key.target.position.set(0, H * 0.82, 0);
-  const rimL = spot(T.rimL, 0.6, 0.9), rimR = spot(T.rimR, 0.6, 0.9), back = spot(T.back, 0.75, 0.95);
-  const face = new THREE.DirectionalLight(T.face.color, T.face.intensity); face.position.set(0.1 * H, H, 3); face.target.position.set(0, H * 0.9, 0); rig.add(face, face.target);
-  const hemi = new THREE.HemisphereLight(T.hemi.sky, T.hemi.ground, T.hemi.intensity); rig.add(hemi);
+  let key, rimL, rimR, hemi;
+  if (PARITY) {
+    // Textures light rig (metres, Y-up). Identity lock: a modest spotlight so the red floor still reads.
+    key = new THREE.DirectionalLight(0xf2eeff, 1.3); key.position.set(1.2, 2.5, 2.5); key.target.position.set(0, H * 0.62, 0);
+    if (!phone) { key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.camera.near = 0.3; key.shadow.camera.far = 12; }
+    key.userData.araLook = true; rig.add(key, key.target);
+    rimL = new THREE.DirectionalLight(0x9fb4ff, 3.2); rimL.position.set(-2.5, 1.5, -2); rimL.userData.araLook = true; rig.add(rimL);
+    rimR = new THREE.DirectionalLight(0xc8a8ff, 2.6); rimR.position.set(2.5, 1.8, -2); rimR.userData.araLook = true; rig.add(rimR);
+    hemi = new THREE.HemisphereLight(0xb8c0ff, 0x10101a, 0.35); hemi.userData.araLook = true; rig.add(hemi);
+    const ident = new THREE.SpotLight(0xfff1ea, 1.15, 8, 0.36, 0.7, 1.4);
+    ident.position.set(0.2, H + 2.2, 0.9); ident.target.position.set(0, 0.02, 0); ident.userData.araLook = true; rig.add(ident, ident.target);
+    scene.traverse((o) => { if (o.name === "ara_red_floor") o.receiveShadow = !phone; });
+  } else {
+    const spot = (cfg, angle, pen) => { const l = new THREE.SpotLight(cfg.color, cfg.intensity, 12, angle, pen, 1.6); l.position.copy(P(cfg.pos)); l.target.position.set(0, H * 0.72, 0); l.userData.araLook = true; rig.add(l, l.target); return l; };
+    key = spot(T.key, 0.42, 0.8); key.target.position.set(0, H * 0.82, 0);
+    rimL = spot(T.rimL, 0.6, 0.9); rimR = spot(T.rimR, 0.6, 0.9); const back = spot(T.back, 0.75, 0.95);
+    const face = new THREE.DirectionalLight(T.face.color, T.face.intensity); face.position.set(0.1 * H, H, 3); face.target.position.set(0, H * 0.9, 0); rig.add(face, face.target);
+    hemi = new THREE.HemisphereLight(T.hemi.sky, T.hemi.ground, T.hemi.intensity); rig.add(hemi);
+  }
   scene.add(rig); undo.push(() => scene.remove(rig));
 
   // old helmet: when the groomed Ara_Hair* meshes are present, hide anything using M_hair (it shows through the new hair)
@@ -449,7 +470,7 @@ export function applyAraLook(stage, ara, opts = {}) {
   root.traverse((o) => {
     if (!o.isMesh || o.userData.araLook) return;
     const orig = o.material; if ([].concat(orig).includes(hiddenMat)) return; const list = [].concat(orig);
-    const next = list.map((m) => { if (!m) return m; if (!swapped.has(m)) { const p = upgradeMaterial(m, phone, T); swapped.set(m, p); if (p !== m) created.push(p); } return swapped.get(m); });
+    const next = list.map((m) => { if (!m) return m; if (!swapped.has(m)) { const p = PARITY ? m : upgradeMaterial(m, phone, T); swapped.set(m, p); if (p !== m) created.push(p); } return swapped.get(m); });
     // hair cards whose COLOR_0 is a data channel (B3: rgba ~ (0,0,.18,0), strand/root data for a custom shader), not a
     // colour: GLTFLoader turns on vertexColors, which multiplies the platinum to black and the alpha to 0. Ignore it.
     const ca = o.geometry && o.geometry.attributes.color;
@@ -457,7 +478,7 @@ export function applyAraLook(stage, ara, opts = {}) {
       let rgb = 0, al = 0; const N = Math.min(ca.count, 4000), step = Math.max(1, Math.floor(ca.count / N));
       for (let i = 0; i < ca.count; i += step) { rgb += (ca.getX(i) + ca.getY(i) + ca.getZ(i)) / 3; al += ca.itemSize > 3 ? ca.getW(i) : 1; }
       const k = Math.ceil(ca.count / step); rgb /= k; al /= k;
-      if (rgb < 0.15 || al < 0.15) for (const m of next) if (m && MAT_NAMES.hair.test(m.name || "") && created.includes(m) && m.vertexColors) { m.vertexColors = false; m.needsUpdate = true; dataColor.push(o.name); }
+      if (rgb < 0.15 || al < 0.15) for (const m of next) if (m && MAT_NAMES.hair.test(m.name || "") && m.vertexColors) { const was = m.vertexColors; m.vertexColors = false; m.needsUpdate = true; dataColor.push(o.name); if (was) undo.push(() => { m.vertexColors = was; }); }
     }
     // anisotropy needs UV tangents: on a mesh with no UVs (B3/B3.1 Ara_Hair_Scalp) it yields NaN -> black patches
     if (o.geometry && !o.geometry.attributes.uv) for (const m of next) if (m && created.includes(m) && m.anisotropy > 0) { m.anisotropy = 0; m.needsUpdate = true; }
@@ -465,17 +486,19 @@ export function applyAraLook(stage, ara, opts = {}) {
     undo.push(() => { o.material = orig; });
   });
 
-  // eyes: bind by mesh name if they are in the body GLB; else attach opts.eyes (a loaded glTF scene) to the head bone
-  const eyeMat = eyeMaterial(phone, T); created.push(eyeMat); const eyes = [];
-  root.traverse((o) => { if (o.isMesh && EYE_MESH.test(o.name)) { const orig = o.material; eyes.push(o); undo.push(() => { o.material = orig; }); } });
-  if (!eyes.length && opts.eyes) { const added = attachEyes(root, opts.eyes, eyeMat); added.forEach((e) => { eyes.push(e); undo.push(() => e.parent && e.parent.remove(e)); }); }
-  root.updateMatrixWorld(true);
-  const fwd = new THREE.Vector3(0, 0, 1).transformDirection(root.matrixWorld);
-  eyes.forEach((e) => {
-    const src = [].concat(e.material)[0]; const m = eyeMaterial(phone, T, src && src.map ? src : null); created.push(m); e.material = m;
-    e.geometry.computeBoundingSphere(); m.userData.center.value.copy(e.geometry.boundingSphere.center);
-    const q = new THREE.Quaternion(); e.getWorldQuaternion(q); m.userData.front.value.copy(fwd).applyQuaternion(q.invert()).normalize();
-  });
+  // eyes: in Textures parity the iris is painted on M_skin (no cornea mesh), so we do not rebind procedural eye materials.
+  const eyeMat = PARITY ? null : eyeMaterial(phone, T); if (eyeMat) created.push(eyeMat); const eyes = [];
+  if (!PARITY) {
+    root.traverse((o) => { if (o.isMesh && EYE_MESH.test(o.name)) { const orig = o.material; eyes.push(o); undo.push(() => { o.material = orig; }); } });
+    if (!eyes.length && opts.eyes) { const added = attachEyes(root, opts.eyes, eyeMat); added.forEach((e) => { eyes.push(e); undo.push(() => e.parent && e.parent.remove(e)); }); }
+    root.updateMatrixWorld(true);
+    const fwd = new THREE.Vector3(0, 0, 1).transformDirection(root.matrixWorld);
+    eyes.forEach((e) => {
+      const src = [].concat(e.material)[0]; const m = eyeMaterial(phone, T, src && src.map ? src : null); created.push(m); e.material = m;
+      e.geometry.computeBoundingSphere(); m.userData.center.value.copy(e.geometry.boundingSphere.center);
+      const q = new THREE.Quaternion(); e.getWorldQuaternion(q); m.userData.front.value.copy(fwd).applyQuaternion(q.invert()).normalize();
+    });
+  }
 
   // blink: follow the face mesh's blink morphs (B2: eyeBlinkLeft / eyeBlinkRight). Past ~0.6 the eye takes the lid-skin tone and
   // the catchlight fades to 0. Eyes are NOT hidden (the lids only travel ~7.6 mm; hiding leaves voids).
@@ -538,7 +561,7 @@ export function applyAraLook(stage, ara, opts = {}) {
   const t0 = performance.now(); const render0 = composer.render.bind(composer);
   composer.render = (dt) => {
     time.value = (performance.now() - t0) / 1000;
-    if (bloom) bloom.strength = Math.min(bloom.strength, 0.9);
+    if (bloom) bloom.strength = phone ? 0 : Math.min(bloom.strength, 0.9);
     fx.rotation.y = Math.sin(time.value * 0.05) * 0.15;
     trails.rotation.y = time.value * 0.04; updateBlink();
     resScale.value = renderer.domElement.height / 1024;

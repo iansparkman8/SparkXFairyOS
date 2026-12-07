@@ -88,10 +88,26 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
   function stopLoop(name) { name = name && resolve(name); if (!name || loopName === name) { loopName = null; if (!oneShotRunning()) fadeTo(actions[idleName], true); } }
   const weightOf = (n) => { n = resolve(n); const a = actions[n]; return a && a.isRunning() ? +a.getEffectiveWeight().toFixed(3) : 0; };
 
-  // Look-at: she turns her head toward her guest (the camera), and follows the pointer a little.
-  let camera = null; const look = { x: 0, y: 0 }, ptr = { x: 0, y: 0 };
-  addEventListener("pointermove", (e) => { ptr.x = (e.clientX / innerWidth - 0.5) * 2; ptr.y = (e.clientY / innerHeight - 0.45) * 2; }, { passive: true });
-  const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), hp = new THREE.Vector3();
+  // Self-directed gaze (Ian 11:01): she controls her own head. No pointer tracking, no orbit drag.
+  // Eyes glance first, the head follows, clamped and critically damped. Mood comes from her own state, not the cursor.
+  let camera = null;
+  const YAW_MAX = 25 * Math.PI / 180, PITCH_MAX = 15 * Math.PI / 180, ROLL_MAX = 8 * Math.PI / 180;
+  const spring = (st, target, dt, omega) => { const a = omega * omega * (target - st.x) - 2 * omega * st.v; st.v += a * dt; st.x += st.v * dt; return st.x; };
+  const clampA = (v, m) => THREE.MathUtils.clamp(v, -m, m);
+  const eyeY = { x: 0, v: 0 }, eyeP = { x: 0, v: 0 }, headY = { x: 0, v: 0 }, headP = { x: 0, v: 0 }, headR = { x: 0, v: 0 };
+  let gazeMood = "idle", gazeForced = null, saccadeT = 0.6 + Math.random(), away = { yaw: 0, pitch: 0 }, lookAwayOn = false;
+  const eyeT = { yaw: 0, pitch: 0 }, headT = { yaw: 0, pitch: 0, roll: 0 };
+  const gazeLog = [];
+  function readMood() {
+    if (gazeForced) return gazeForced;
+    try {
+      const b = document.body;
+      if (b.classList.contains("speaking")) return "speaking";
+      if (b.classList.contains("listening")) return "listening";
+      if (document.querySelector("#log .thinking, #log .waiting")) return "thinking";
+    } catch (e) {}
+    return "idle";
+  }
   const MI = face ? face.morphTargetDictionary : {}, inf = face ? face.morphTargetInfluences : [];
   // Name-tolerant visemes: the voice estimator speaks 6 legacy shapes (+ silence). Map each onto whatever this GLB has:
   // the legacy names (viseme_AA/EE/OO/MBP/FF/L) or the 15 Oculus names (viseme_sil, PP, FF, TH, DD, kk, CH, SS, nn, RR, aa, E, I, O, U).
@@ -136,17 +152,42 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     araMat.update(t);
     // breathing on top of every clip
     if (chest) chest.rotateX(Math.sin(t * 1.6) * 0.012);
-    // head toward the guest
-    let yaw = ptr.x * 0.12, pitch = ptr.y * 0.06;
-    if (camera && head) {
-      head.getWorldPosition(hp); tmpV.copy(camera.position).sub(hp);
-      root.getWorldQuaternion(tmpQ); tmpV.applyQuaternion(tmpQ.invert());
-      yaw += THREE.MathUtils.clamp(Math.atan2(tmpV.x, tmpV.z), -0.9, 0.9) * 0.55;
-      pitch += THREE.MathUtils.clamp(-Math.atan2(tmpV.y, Math.hypot(tmpV.x, tmpV.z)), -0.4, 0.4) * 0.35;
+    // Self-directed gaze: default is the viewer (rest, ~0 with a fixed hero camera). No pointer, no orbit chase.
+    const mood = readMood();
+    if (mood !== gazeMood) {
+      gazeMood = mood;
+      if (mood === "thinking") { away.yaw = (Math.random() < 0.5 ? -1 : 1) * (12 + Math.random() * 8) * Math.PI / 180; away.pitch = -6 * Math.PI / 180; lookAwayOn = true; }
+      else lookAwayOn = false;
     }
-    look.x += (yaw - look.x) * 0.06; look.y += (pitch - look.y) * 0.06;
-    if (neck) neck.rotateY(look.x * 0.35);
-    if (head) { head.rotateY(look.x * 0.65); head.rotateX(look.y); }
+    saccadeT -= dt;
+    if (mood === "idle" && saccadeT <= 0) {
+      saccadeT = 0.8 + Math.random() * 1.6;
+      if (Math.random() < 0.7) { eyeT.yaw = (Math.random() - 0.5) * 0.22; eyeT.pitch = (Math.random() - 0.5) * 0.12; }
+      else { eyeT.yaw = 0; eyeT.pitch = 0; }
+    } else if (mood === "listening") {
+      if (saccadeT <= 0) { saccadeT = 1.2 + Math.random() * 1.5; eyeT.yaw = (Math.random() - 0.5) * 0.12; eyeT.pitch = (Math.random() - 0.5) * 0.06; }
+    } else if (mood === "thinking" && lookAwayOn) { eyeT.yaw = away.yaw; eyeT.pitch = away.pitch; }
+    else if (mood === "speaking") { eyeT.yaw = 0; eyeT.pitch = 0; saccadeT = 0.4; }
+    // Head follows the eyes, a little slower. Clamps: ±25° yaw, ±15° pitch, ±8° roll.
+    headT.yaw = eyeT.yaw; headT.pitch = eyeT.pitch; headT.roll = mood === "thinking" ? away.yaw * 0.08 : 0;
+    const eYaw = clampA(spring(eyeY, eyeT.yaw, dt, 18), YAW_MAX);
+    const ePitch = clampA(spring(eyeP, eyeT.pitch, dt, 18), PITCH_MAX);
+    const hYaw = clampA(spring(headY, headT.yaw, dt, 8), YAW_MAX);
+    const hPitch = clampA(spring(headP, headT.pitch, dt, 8), PITCH_MAX);
+    const hRoll = clampA(spring(headR, headT.roll, dt, 7), ROLL_MAX);
+    if (neck) neck.rotateY(hYaw * 0.35);
+    if (head) { head.rotateY(hYaw * 0.65); head.rotateX(hPitch); head.rotateZ(hRoll); }
+    // Eyes first: ARKit look morphs, if present (painted-iris body may still carry them).
+    if (face) {
+      const d = MI, w = (deg) => Math.min(1, Math.abs(deg) / 0.3), sgn = (v) => v >= 0;
+      const setM = (name, v) => { if (name in d) writeAll(d[name], Math.max(face.morphTargetInfluences[d[name]] || 0, v)); };
+      if (eYaw >= 0) { setM("eyeLookOutLeft", w(eYaw)); setM("eyeLookInRight", w(eYaw)); setM("eyeLookInLeft", 0); setM("eyeLookOutRight", 0); }
+      else { setM("eyeLookInLeft", w(eYaw)); setM("eyeLookOutRight", w(eYaw)); setM("eyeLookOutLeft", 0); setM("eyeLookInRight", 0); }
+      if (ePitch >= 0) { setM("eyeLookUpLeft", w(ePitch)); setM("eyeLookUpRight", w(ePitch)); setM("eyeLookDownLeft", 0); setM("eyeLookDownRight", 0); }
+      else { setM("eyeLookDownLeft", w(ePitch)); setM("eyeLookDownRight", w(ePitch)); setM("eyeLookUpLeft", 0); setM("eyeLookUpRight", 0); }
+    }
+    if (gazeLog.length < 2400) gazeLog.push({ t, mood, yaw: hYaw, pitch: hPitch, roll: hRoll, eyeYaw: eYaw, eyePitch: ePitch });
+    window.__araGazeLog = gazeLog;
     // lips from voice level
     level += (levelT - level) * 0.35;
     if (face) {
@@ -193,12 +234,13 @@ export async function loadAraBody(url, { onProgress = () => {} } = {}) {
     setVisemes(w) { ext = w; extT = t; if (window.__araLipProbe) window.__araLipProbe(w, inf.slice ? Array.from(inf) : null); },
     visemeKeys: vis, visemeMorphs: Object.fromEntries(Object.entries(route).map(([k, a]) => [k, a.map(([i]) => Object.keys(MI).find((n) => MI[n] === i))])),
     setSmile(v) { smileT = Math.max(0, Math.min(1, v)); },
-    setPointer(x, y) { ptr.x = +x || 0; ptr.y = +y || 0; },
+    setPointer() { /* no-op: pointer must not drive her head */ },
+    setGaze(m) { gazeForced = m || null; },
     faceState() {
       const morphs = {};
       if (face) { const d = face.morphTargetDictionary, infs = face.morphTargetInfluences;
         for (const n of ["smile", "eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "viseme_aa", "viseme_AA", "viseme_E", "viseme_EE", "viseme_O", "viseme_OO"]) if (n in d) morphs[n] = infs[d[n]]; }
-      return { smile, blink: blinkW, level, look: { x: look.x, y: look.y }, chest: chest ? chest.rotation.x : 0, headY: head ? head.rotation.y : 0, neckY: neck ? neck.rotation.y : 0, jawX: jaw ? jaw.rotation.x : 0, morphs };
+      return { smile, blink: blinkW, level, look: { x: headY.x, y: headP.x, roll: headR.x }, gaze: { mood: gazeMood, yaw: headY.x, pitch: headP.x, roll: headR.x, eyeYaw: eyeY.x, eyePitch: eyeP.x }, chest: chest ? chest.rotation.x : 0, headY: headY.x, neckY: neck ? neck.rotation.y : 0, jawX: jaw ? jaw.rotation.x : 0, morphs };
     },
     lightPulse() { glowT = 1; },
     setListening(v) { listening = !!v; }

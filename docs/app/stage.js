@@ -45,11 +45,11 @@ export function mountStage(container, ara, { hd = true } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !phone, alpha: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, hd ? 2 : 1.25));
   renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  const EXPO = 0.82; renderer.toneMappingExposure = EXPO;
+  const EXPO = 0.78; renderer.toneMappingExposure = EXPO; // Textures parity (tuned material set)
   renderer.shadowMap.enabled = !!hd; if (hd) renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene();
   const backdrop = spaceTex(); scene.background = backdrop;
-  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.38;
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.22; // Textures parity
   const H = ara.height || 1.7;
   const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 80);
 
@@ -74,8 +74,8 @@ export function mountStage(container, ara, { hd = true } = {}) {
   // foot-glow as a cool disc and dropped the floor; Ian's lock needs the red floor back. Soft radial falloff,
   // no extra bounce light onto her skin. The body's own additive red foot-glow in body.js is left as authored.
   const floorTex = radialTex([[0, "rgba(160,16,36,.50)"], [0.38, "rgba(90,8,20,.22)"], [0.72, "rgba(40,0,8,.06)"], [1, "rgba(0,0,0,0)"]], 256);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(2.35, 64), new THREE.MeshBasicMaterial({ map: floorTex, transparent: true, depthWrite: false, opacity: 0.8 }));
-  floor.rotation.x = -Math.PI / 2; floor.position.y = 0.002; floor.name = "ara_red_floor"; floor.renderOrder = -1;
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(2.35, 64), new THREE.MeshStandardMaterial({ map: floorTex, transparent: true, depthWrite: false, opacity: 0.8, roughness: 0.92, metalness: 0, emissive: new THREE.Color(0x000000) }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = 0.002; floor.name = "ara_red_floor"; floor.renderOrder = -1; floor.receiveShadow = !!hd; floor.castShadow = false;
   scene.add(floor);
   // Some shipped GLBs carry broken morph-target normals on one half of the face (her left half and neck went dark as
   // soon as a face shape was active, even under a front light). Expressions are small, so light the base normals.
@@ -143,7 +143,8 @@ export function mountStage(container, ara, { hd = true } = {}) {
   }
 
   const controls = new OrbitControls(camera, canvas);
-  controls.enablePan = false; controls.enableDamping = true; controls.dampingFactor = 0.08; controls.rotateSpeed = 0.55; controls.zoomSpeed = 0.7;
+  // Self-control: she is not orbit-dragged. Hero framing stays fixed (Ian 11:01 / 11:03 PM ET).
+  controls.enabled = false; controls.enableRotate = false; controls.enablePan = false; controls.enableZoom = false; controls.enableDamping = false;
   controls.minDistance = 0.9; controls.maxDistance = 7; controls.minPolarAngle = Math.PI * 0.28; controls.maxPolarAngle = Math.PI * 0.58;
 
   // Selective UnrealBloom: only stars, aura and bokeh bloom. Her skin and gown stay on the beauty pass.
@@ -166,7 +167,7 @@ export function mountStage(container, ara, { hd = true } = {}) {
   }
 
   const renderScene = new RenderPass(scene, camera);
-  const bloomStrength = hd ? 0.28 : 0.22, bloomRadius = 0.35, bloomThresh = 0.92;
+  const bloomStrength = hd ? 0.42 : 0, bloomRadius = 0.45, bloomThresh = 0.93;
   const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), bloomStrength, bloomRadius, bloomThresh);
   bloomPass.compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.7, 0.35, 0.0, 0.0]; bloomPass.radius = 0; // no coarse-mip haze = no blocky grid (radius 0 keeps those weights at 0)
   const bloomComposer = new EffectComposer(renderer);
@@ -234,7 +235,7 @@ export function mountStage(container, ara, { hd = true } = {}) {
   })();
   ara.setCamera(camera);
   return {
-    camera, renderer, composer: finalComposer, bloom: bloomPass, floor,
+    camera, renderer, composer: finalComposer, bloom: bloomPass, floor, controls,
     setDim(on) { dimT = on ? 0.45 : 1; },
     setNight(on) { night = !!on; rim.intensity = night ? 8 : (hd ? 6.5 : 5); key.intensity = night ? (hd ? 6.5 : 5) : (hd ? 9 : 7); face.intensity = (night ? 0.75 : 1) * (hd ? 1.5 : 1.8); bloomPass.strength = night ? (hd ? 0.34 : 0.26) : bloomStrength; },
     get state() { return { tris: renderer.info.render.triangles, draws: renderer.info.render.calls, fps }; },

@@ -116,7 +116,7 @@ export async function upgradeAraMaterials(root, { base = "./tex/", phone = false
         }); patch(p, { sparkle, rep: 96, strength: phone ? 1.8 : 3.0 }); // glitter everywhere
           if (gownRibbons) ribbons(p, new THREE.Box3().setFromObject(o)); break; // skirt opens into sheer ribbons like the art
         case "M_sheer": case "ara_sleeve_sheer": p = toPhysical(m, {
-          iridescence: 0.8, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 520],
+          iridescence: phone ? 0 : 0.8, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 520], // sleeve iridescence desktop-only
           roughness: 0.3, sheen: 0.9, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xeef0ff),
           alphaMap: phone ? null : voileA, normalMap: voileN, normalScale: new THREE.Vector2(0.8, 0.8), // gathered voile folds + weave
           transparent: true, opacity: phone ? 0.5 : 0.75, // phone: flat 50% veil so the arms stay covered on small screens color: new THREE.Color(0xdcdcf4), depthWrite: false, side: THREE.DoubleSide,
@@ -124,7 +124,7 @@ export async function upgradeAraMaterials(root, { base = "./tex/", phone = false
         }); patch(p, { sparkle, rep: 18, strength: phone ? 0.5 : 0.9 }); break;
         case "M_wing": p = toPhysical(m, {
           emissive: new THREE.Color(0xe8e6ff), emissiveMap: m.map, emissiveIntensity: 0.45, // veins glow from their own texture
-          iridescence: 1.0, iridescenceIOR: 1.35, iridescenceThicknessRange: [220, 700],
+          iridescence: phone ? 0 : 1.0, iridescenceIOR: 1.35, iridescenceThicknessRange: [220, 700], // wing iridescence desktop-only
           roughness: 0.12, specularIntensity: 1.0, depthWrite: false, side: THREE.DoubleSide,
         }); patch(p, { sparkle, rep: 14, strength: phone ? 1.0 : 1.6 }); break;
       }
